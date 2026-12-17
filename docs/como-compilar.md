@@ -27,6 +27,12 @@ npm test        # Vitest
 npm run build   # gera os arquivos estáticos em ui/dist
 ```
 
+Para conferir licenças e vulnerabilidades como o CI faz, instale o [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) e rode na raiz:
+
+```sh
+cargo deny --all-features check
+```
+
 ## App e instalador
 
 Para abrir o app em modo de desenvolvimento, deixe o `npm run dev` rodando em `ui/` e, em outro terminal, na raiz:
