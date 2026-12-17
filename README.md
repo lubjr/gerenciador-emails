@@ -13,5 +13,6 @@ Rust, Tauri 2 + Svelte 5, SQLite, Microsoft Graph e Vertex AI (Gemini).
 ## Documentação
 
 - [Como compilar](docs/como-compilar.md)
+- [Como publicar uma versão](docs/como-publicar.md)
 - [Guia de contribuição](CONTRIBUTING.md)
 - [Decisões técnicas (ADRs)](docs/adr/)
