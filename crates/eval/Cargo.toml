@@ -11,4 +11,7 @@ workspace = true
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "time"] }
 toml = "1.2.3"
+triador-ai = { path = "../ai" }
+triador-core = { path = "../core" }
