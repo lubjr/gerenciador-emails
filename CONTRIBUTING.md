@@ -64,7 +64,8 @@ Sem CI verde não há revisão. Teste não é desligado nem marcado como ignorad
 - Sempre a versão estável mais recente, conferida em crates.io ou npm no dia (Arq 1.1). Nada de versão alfa, beta ou release candidate.
 - `Cargo.lock` e `package-lock.json` entram no repositório.
 - Dependência nova só com motivo na descrição do PR. Preferir as já decididas na Arq 1.1; trocar uma delas é decisão do arquiteto.
-- O Dependabot abre PRs semanais; o dev trata como card normal.
+- O Dependabot abre PRs semanais, às segundas, para cargo, npm e GitHub Actions; o dev trata como card normal.
+- Licenças liberadas, origem das crates e o que barra o PR ficam no `deny.toml`. Uma licença fora da lista precisa do tech lead.
 
 ## Logs
 
@@ -72,6 +73,7 @@ Sem CI verde não há revisão. Teste não é desligado nem marcado como ignorad
 - Nunca registrar conteúdo de e-mail, assunto, endereço, token ou trecho enviado à IA (RNF13). Use os IDs internos e contagens.
 - Campos sensíveis passam pelo tipo `Sensitive` (`triador_core::sensitive::Sensitive`), que imprime `[redacted]` no lugar do valor, com `{}` ou `{:?}`. O valor só sai por `expose()` ou `into_inner()`, nunca num log.
 - Os logs ficam na pasta de logs do app (no Windows, `%LOCALAPPDATA%\io.github.lubjr.triador\logs`), um arquivo por dia (`triador.AAAA-MM-DD.log`), e só os 7 mais recentes ficam no disco.
+- Um pânico vai para o log com arquivo, linha, coluna e thread, sem a mensagem.
 
 ## Código Rust e front-end
 
