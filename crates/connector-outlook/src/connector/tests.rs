@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use url::Url;
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::*;
@@ -308,5 +308,197 @@ async fn setup_problem_is_not_retried_as_offline() {
             matches!(&outcome, ConnectorError::Unexpected(what) if what.contains(code)),
             "{code} gave {outcome:?}"
         );
+    }
+}
+
+/// Calls every method of the port, as the app will.
+async fn use_the_port(connector: &impl MailConnector) {
+    let inbox = FolderId::new("inbox");
+    connector.read_changes(&inbox, None).await.unwrap();
+    let folder = connector.ensure_folder("Triador").await.unwrap();
+    connector
+        .move_message(&MessageId::new("message-1"), &folder)
+        .await
+        .unwrap();
+}
+
+/// Answers every call the port makes, and fails any `permanentDelete`.
+async fn mailbox_that_must_not_be_deleted_from(server: &MockServer) {
+    Mock::given(path_regex("permanentDelete"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .named("permanentDelete")
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders/inbox/messages/delta"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "value": [],
+            "@odata.deltaLink": format!(
+                "{}/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=next",
+                server.uri()
+            ),
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders"))
+        .respond_with(folders(&[("folder-1", "Triador")]))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/messages/message-1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "id": "message-1", "parentFolderId": "folder-1" })),
+        )
+        .mount(server)
+        .await;
+}
+
+#[cfg(not(feature = "permanent-delete"))]
+#[tokio::test]
+async fn without_the_feature_nothing_deletes_for_good() {
+    let server = MockServer::start().await;
+    mailbox_that_must_not_be_deleted_from(&server).await;
+    let connector = connector(&server);
+
+    use_the_port(&connector).await;
+    let outcome = connector
+        .delete_permanently(&MessageId::new("message-1"))
+        .await;
+
+    assert_eq!(outcome, Err(ConnectorError::DeleteDisabled));
+    let paths: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.url.path().to_owned())
+        .collect();
+    assert_eq!(paths.len(), 3, "{paths:?}");
+    assert!(paths.iter().all(|path| !path.contains("permanentDelete")));
+}
+
+#[cfg(feature = "permanent-delete")]
+mod with_the_feature {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_port_alone_never_deletes() {
+        let server = MockServer::start().await;
+        mailbox_that_must_not_be_deleted_from(&server).await;
+
+        use_the_port(&connector(&server)).await;
+    }
+
+    #[tokio::test]
+    async fn delete_asks_graph_once_for_that_message() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages/message-1/permanentDelete"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let connector = connector(&server);
+        MailConnector::delete_permanently(&connector, &MessageId::new("message-1"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn deleting_a_message_already_gone_is_not_found() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(graph_error(404, "ErrorItemNotFound"))
+            .mount(&server)
+            .await;
+
+        let outcome = connector(&server)
+            .delete_permanently(&MessageId::new("message-1"))
+            .await;
+        assert_eq!(outcome, Err(ConnectorError::NotFound));
+    }
+
+    #[tokio::test]
+    async fn proof_deletes_only_the_draft_it_made() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({ "id": "draft-1", "isDraft": true })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages/draft-1/permanentDelete"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path_regex("permanentDelete"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1.0/me/messages/draft-1"))
+            .respond_with(graph_error(404, "ErrorItemNotFound"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        connector(&server).prove_permanent_delete().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn proof_stops_when_the_new_message_is_not_a_draft() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({ "id": "message-9", "isDraft": false })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path_regex("permanentDelete"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let outcome = connector(&server).prove_permanent_delete().await;
+        assert!(matches!(outcome, Err(ConnectorError::Unexpected(_))));
+    }
+
+    #[tokio::test]
+    async fn proof_reports_a_draft_that_is_still_there() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({ "id": "draft-1", "isDraft": true })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages/draft-1/permanentDelete"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1.0/me/messages/draft-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "draft-1" })))
+            .mount(&server)
+            .await;
+
+        let outcome = connector(&server).prove_permanent_delete().await;
+        assert!(matches!(outcome, Err(ConnectorError::Unexpected(_))));
     }
 }
