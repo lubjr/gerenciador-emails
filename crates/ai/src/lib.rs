@@ -1,7 +1,12 @@
 //! Classifier port and the Gemini provider.
+//!
+//! The [`Classifier`] trait hides the provider (Arq 7.2). Only the sender,
+//! the subject, the start of the text and the computed signals go to it,
+//! and the text never reaches a log (RN08).
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_compiles() {}
-}
+pub mod classifier;
+pub mod fake;
+
+pub use classifier::{
+    BODY_LIMIT, Category, Classification, ClassifyError, Classifier, EmailKind, Input,
+};
