@@ -1,0 +1,69 @@
+name: Release
+
+# Uma tag como v0.0.1 gera o instalador e cria um rascunho de release com ele.
+# O rascunho só fica público quando o dono do produto publica.
+on:
+  push:
+    tags: ["v*"]
+
+# Por padrão o token só lê; o job de release pede a escrita de que precisa.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Draft release (Windows)
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install
+      # A tag tem de bater com a versão do workspace, que vai no nome do instalador.
+      - name: Check tag against version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(cargo pkgid -p triador-app | sed 's/.*[@#]//')
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::A tag $TAG não bate com a versão do workspace ($version). Use v$version."
+            exit 1
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install front-end dependencies
+        working-directory: ui
+        run: npm ci
+      - name: Build front-end
+        working-directory: ui
+        run: npm run build
+      # Sem cache de compilação: o instalador de uma versão sai de um build limpo.
+      - name: Build installer
+        shell: bash
+        run: ./ui/node_modules/.bin/tauri build
+      - name: Create draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" target/release/bundle/nsis/*-setup.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --verify-tag \
+            --title "Triador $TAG" \
+            --generate-notes
