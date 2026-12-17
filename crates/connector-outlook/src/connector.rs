@@ -2,8 +2,10 @@
 //! with Graph's errors told in the connector's terms (RF04, RN07, RNF06,
 //! Arq 5.2, 5.4, 5.5).
 //!
-//! The `MailConnector` trait itself is implemented once deleting for good
-//! exists too (M1-06), so every method of the trait has a body.
+//! Deleting for good is compiled in only with the `permanent-delete`
+//! feature. Without it, [`OutlookConnector::delete_permanently`] answers
+//! [`ConnectorError::DeleteDisabled`] and no code can reach Graph's
+//! `permanentDelete` (RF19, RN02, Arq 5.6, 15 T5).
 
 use std::future::Future;
 
@@ -13,7 +15,8 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Mutex;
 use triador_connector_api::{
-    ConnectorError, ConnectorResult, DeltaCursor, DeltaPage, FolderId, MessageId, MoveOutcome,
+    ConnectorError, ConnectorResult, DeltaCursor, DeltaPage, FolderId, MailConnector, MessageId,
+    MoveOutcome,
 };
 
 use crate::auth::{AuthError, Session};
@@ -168,8 +171,101 @@ impl<T: TokenSource> OutlookConnector<T> {
         Ok(MoveOutcome::Moved)
     }
 
+    /// Deletes `message` for good, without passing through Deleted Items.
+    /// A repeat answers [`ConnectorError::NotFound`].
+    #[cfg(feature = "permanent-delete")]
+    pub async fn delete_permanently(&self, message: &MessageId) -> ConnectorResult<()> {
+        let token = self.token().await?;
+        let delete = GraphRequest {
+            method: Method::POST,
+            path: format!("me/messages/{}/permanentDelete", segment(message.as_str())),
+            body: None,
+        };
+        self.graph
+            .send(&token, &delete)
+            .await
+            .map_err(connector_error)?;
+        Ok(())
+    }
+
+    /// Without the `permanent-delete` feature nothing is deleted: the answer
+    /// is always [`ConnectorError::DeleteDisabled`], and Graph is not called.
+    #[cfg(not(feature = "permanent-delete"))]
+    pub async fn delete_permanently(&self, _message: &MessageId) -> ConnectorResult<()> {
+        Err(ConnectorError::DeleteDisabled)
+    }
+
+    /// Proves that deleting for good works, on a draft made for the proof:
+    /// creates the draft, deletes it for good and checks it is gone. It never
+    /// touches any other message (RF30, Arq 14 P4).
+    #[cfg(feature = "permanent-delete")]
+    pub async fn prove_permanent_delete(&self) -> ConnectorResult<()> {
+        let token = self.token().await?;
+        let draft = GraphRequest::with_body(
+            Method::POST,
+            "me/messages",
+            json!({
+                "subject": "Triador: delete test draft",
+                "body": { "contentType": "text", "content": "Made to be deleted for good." },
+            }),
+        );
+        let created = self
+            .graph
+            .send(&token, &draft)
+            .await
+            .map_err(connector_error)?;
+        if created["isDraft"].as_bool() != Some(true) {
+            return Err(ConnectorError::Unexpected(
+                "the test message is not a draft".into(),
+            ));
+        }
+        let draft = created["id"]
+            .as_str()
+            .map(MessageId::new)
+            .ok_or_else(|| ConnectorError::Unexpected("a new draft without an ID".into()))?;
+        self.delete_permanently(&draft).await?;
+        let look = GraphRequest::get(format!(
+            "me/messages/{}?$select=id",
+            segment(draft.as_str())
+        ));
+        match self.graph.send(&token, &look).await {
+            Err(GraphError::NotFound) => Ok(()),
+            Ok(_) => Err(ConnectorError::Unexpected(
+                "the draft is still there".into(),
+            )),
+            Err(error) => Err(connector_error(error)),
+        }
+    }
+
     async fn token(&self) -> ConnectorResult<AccessToken> {
         self.tokens.access_token().await.map_err(sign_in_error)
+    }
+}
+
+impl<T: TokenSource> MailConnector for OutlookConnector<T> {
+    async fn read_changes(
+        &self,
+        folder: &FolderId,
+        cursor: Option<&DeltaCursor>,
+    ) -> ConnectorResult<DeltaPage> {
+        OutlookConnector::read_changes(self, folder, cursor).await
+    }
+
+    async fn ensure_folder(&self, name: &str) -> ConnectorResult<FolderId> {
+        OutlookConnector::ensure_folder(self, name).await
+    }
+
+    async fn move_message(
+        &self,
+        message: &MessageId,
+        folder: &FolderId,
+    ) -> ConnectorResult<MoveOutcome> {
+        OutlookConnector::move_message(self, message, folder).await
+    }
+
+    #[cfg(feature = "permanent-delete")]
+    async fn delete_permanently(&self, message: &MessageId) -> ConnectorResult<()> {
+        OutlookConnector::delete_permanently(self, message).await
     }
 }
 
