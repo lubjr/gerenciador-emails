@@ -8,7 +8,8 @@ pub mod classifier;
 pub mod config;
 pub mod credential;
 pub mod fake;
+pub mod gemini;
 
 pub use classifier::{
-    BODY_LIMIT, Category, Classification, ClassifyError, Classifier, EmailKind, Input,
+    BODY_LIMIT, Category, Classification, Classifier, ClassifyError, EmailKind, Input,
 };
