@@ -1,0 +1,12 @@
+{
+  "@odata.context": "{base}$metadata#Collection(message)",
+  "@odata.deltaLink": "{base}me/mailFolders/inbox/messages/delta?$deltatoken=round-one",
+  "value": [
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "@odata.etag": "W/\"CQAAABYAAAAz\"",
+      "id": "msg-003",
+      "parentFolderId": "folder-inbox"
+    }
+  ]
+}

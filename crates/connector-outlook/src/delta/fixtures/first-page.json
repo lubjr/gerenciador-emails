@@ -1,0 +1,18 @@
+{
+  "@odata.context": "{base}$metadata#Collection(message)",
+  "@odata.nextLink": "{base}me/mailFolders/inbox/messages/delta?$skiptoken=page-two",
+  "value": [
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "@odata.etag": "W/\"CQAAABYAAAAx\"",
+      "id": "msg-001",
+      "parentFolderId": "folder-inbox"
+    },
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "@odata.etag": "W/\"CQAAABYAAAAy\"",
+      "id": "msg-002",
+      "parentFolderId": "folder-inbox"
+    }
+  ]
+}

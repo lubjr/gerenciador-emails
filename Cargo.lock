@@ -4000,6 +4000,8 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "triador-connector-api",
+ "triador-core",
  "url",
  "webbrowser",
  "windows-native-keyring-store",

@@ -166,6 +166,16 @@ impl GraphClient {
         })
     }
 
+    /// The path, relative to the base, of a full link that Graph sent, such
+    /// as a delta `@odata.nextLink`. A link to anywhere else is refused.
+    pub fn relative(&self, link: &str) -> Result<String, GraphError> {
+        let path = link
+            .strip_prefix(self.base.as_str())
+            .ok_or(GraphError::InvalidPath)?;
+        self.url(path)?;
+        Ok(path.to_owned())
+    }
+
     /// Joins `path` to the base, refusing anything that would send the token
     /// somewhere else.
     fn url(&self, path: &str) -> Result<Url, GraphError> {
@@ -176,6 +186,20 @@ impl GraphClient {
             Err(GraphError::InvalidPath)
         }
     }
+}
+
+/// Escapes an ID for use as one segment of a path. Graph IDs can hold `/`,
+/// `+` and `=`.
+pub fn segment(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// Graph sends `Retry-After` in seconds.
