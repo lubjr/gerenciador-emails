@@ -1,0 +1,290 @@
+//! The connector against a fake Graph. Folders and messages are invented.
+
+use std::sync::Mutex as StdMutex;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use url::Url;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+use super::*;
+use crate::graph::RetryPolicy;
+
+/// Always the same token, or always the same failure.
+struct FixedToken(Result<(), fn() -> AuthError>);
+
+impl TokenSource for FixedToken {
+    async fn access_token(&self) -> Result<AccessToken, AuthError> {
+        match self.0 {
+            Ok(()) => Ok(AccessToken::new("test-token".into())),
+            Err(error) => Err(error()),
+        }
+    }
+}
+
+fn connector(server: &MockServer) -> OutlookConnector<FixedToken> {
+    with_tokens(server, FixedToken(Ok(())))
+}
+
+fn with_tokens(server: &MockServer, tokens: FixedToken) -> OutlookConnector<FixedToken> {
+    let base = Url::parse(&format!("{}/v1.0/", server.uri())).unwrap();
+    let graph = GraphClient::with_base(base).with_retry(RetryPolicy {
+        max_attempts: 2,
+        first_delay: Duration::from_millis(10),
+        max_delay: Duration::from_secs(1),
+    });
+    OutlookConnector::new(graph, tokens)
+}
+
+fn folders(list: &[(&str, &str)]) -> ResponseTemplate {
+    let value: Vec<Value> = list
+        .iter()
+        .map(|(id, name)| json!({ "id": id, "displayName": name }))
+        .collect();
+    ResponseTemplate::new(200).set_body_json(json!({ "value": value }))
+}
+
+fn graph_error(status: u16, code: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status)
+        .set_body_json(json!({ "error": { "code": code, "message": "invented" } }))
+}
+
+#[tokio::test]
+async fn existing_folder_is_found_and_not_created() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders"))
+        .and(query_param("$filter", "displayName eq 'Triador'"))
+        .respond_with(folders(&[("folder-1", "Triador")]))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let folder = connector(&server).ensure_folder("Triador").await.unwrap();
+    assert_eq!(folder.as_str(), "folder-1");
+}
+
+#[tokio::test]
+async fn missing_folder_is_created_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders"))
+        .respond_with(folders(&[]))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/me/mailFolders"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(json!({ "id": "folder-2", "displayName": "Triador" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let folder = connector(&server).ensure_folder("Triador").await.unwrap();
+    assert_eq!(folder.as_str(), "folder-2");
+    let created: Value = serde_json::from_slice(
+        &server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|request| request.method.as_str() == "POST")
+            .unwrap()
+            .body,
+    )
+    .unwrap();
+    assert_eq!(created, json!({ "displayName": "Triador" }));
+}
+
+#[tokio::test]
+async fn quote_in_a_folder_name_is_escaped() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders"))
+        .and(query_param("$filter", "displayName eq 'Ana''s mail'"))
+        .respond_with(folders(&[("folder-3", "Ana's mail")]))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let folder = connector(&server)
+        .ensure_folder("Ana's mail")
+        .await
+        .unwrap();
+    assert_eq!(folder.as_str(), "folder-3");
+}
+
+/// The folder list is empty on the first look and has the folder after.
+struct AppearsLater(StdMutex<u32>);
+
+impl Respond for &'static AppearsLater {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let mut looks = self.0.lock().unwrap();
+        *looks += 1;
+        if *looks == 1 {
+            folders(&[])
+        } else {
+            folders(&[("folder-4", "Triador")])
+        }
+    }
+}
+
+#[tokio::test]
+async fn folder_made_meanwhile_is_used() {
+    let server = MockServer::start().await;
+    let lookups: &'static AppearsLater = Box::leak(Box::new(AppearsLater(StdMutex::new(0))));
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders"))
+        .respond_with(lookups)
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/me/mailFolders"))
+        .respond_with(graph_error(409, "ErrorFolderExists"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let folder = connector(&server).ensure_folder("Triador").await.unwrap();
+    assert_eq!(folder.as_str(), "folder-4");
+}
+
+/// One message whose folder changes when it is moved.
+struct FakeMailbox(StdMutex<String>);
+
+impl Respond for &'static FakeMailbox {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let mut folder = self.0.lock().unwrap();
+        if request.method.as_str() == "POST" {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            *folder = body["destinationId"].as_str().unwrap().to_owned();
+        }
+        ResponseTemplate::new(if request.method.as_str() == "POST" {
+            201
+        } else {
+            200
+        })
+        .set_body_json(json!({ "id": "message-1", "parentFolderId": *folder }))
+    }
+}
+
+#[tokio::test]
+async fn moving_the_same_message_twice_moves_it_once() {
+    let server = MockServer::start().await;
+    let mailbox: &'static FakeMailbox =
+        Box::leak(Box::new(FakeMailbox(StdMutex::new("inbox-id".into()))));
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/messages/message-1"))
+        .and(query_param("$select", "parentFolderId"))
+        .respond_with(mailbox)
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/me/messages/message-1/move"))
+        .respond_with(mailbox)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let connector = connector(&server);
+    let message = MessageId::new("message-1");
+    let folder = FolderId::new("folder-1");
+    assert_eq!(
+        connector.move_message(&message, &folder).await.unwrap(),
+        MoveOutcome::Moved
+    );
+    assert_eq!(
+        connector.move_message(&message, &folder).await.unwrap(),
+        MoveOutcome::AlreadyThere
+    );
+}
+
+#[tokio::test]
+async fn moving_a_deleted_message_is_not_found() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(graph_error(404, "ErrorItemNotFound"))
+        .mount(&server)
+        .await;
+
+    let outcome = connector(&server)
+        .move_message(&MessageId::new("message-1"), &FolderId::new("folder-1"))
+        .await;
+    assert!(matches!(outcome, Err(ConnectorError::NotFound)));
+}
+
+#[tokio::test]
+async fn expired_cursor_asks_for_a_new_read() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders/inbox/messages/delta"))
+        .respond_with(graph_error(410, "SyncStateNotFound"))
+        .mount(&server)
+        .await;
+
+    let base = format!("{}/v1.0/", server.uri());
+    let cursor = DeltaCursor::new(format!(
+        "{base}me/mailFolders/inbox/messages/delta?$deltatoken=old"
+    ));
+    let outcome = connector(&server)
+        .read_changes(&FolderId::new("inbox"), Some(&cursor))
+        .await;
+    assert!(matches!(outcome, Err(ConnectorError::CursorExpired)));
+}
+
+#[tokio::test]
+async fn graph_errors_are_told_in_connector_terms() {
+    let cases = [
+        (401, "InvalidAuthenticationToken"),
+        (429, "TooManyRequests"),
+        (503, "ServiceNotAvailable"),
+        (400, "ErrorInvalidRequest"),
+    ];
+    for (status, code) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(graph_error(status, code))
+            .mount(&server)
+            .await;
+        let outcome = connector(&server).ensure_folder("Triador").await;
+        match (status, outcome) {
+            (401, Err(ConnectorError::SignInNeeded))
+            | (429, Err(ConnectorError::RateLimited { .. }))
+            | (503, Err(ConnectorError::Offline))
+            | (400, Err(ConnectorError::Unexpected(_))) => {}
+            (status, outcome) => panic!("{status} gave {outcome:?}"),
+        }
+    }
+}
+
+/// Whether a failed token turns into "sign in again".
+async fn needs_sign_in(server: &MockServer, error: fn() -> AuthError) -> bool {
+    let outcome = with_tokens(server, FixedToken(Err(error)))
+        .ensure_folder("Triador")
+        .await;
+    match outcome.unwrap_err() {
+        ConnectorError::SignInNeeded => true,
+        ConnectorError::Offline => false,
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn sign_in_problems_are_told_apart() {
+    let server = MockServer::start().await;
+    assert!(needs_sign_in(&server, || AuthError::NotSignedIn).await);
+    assert!(needs_sign_in(&server, || AuthError::Token("invalid_grant".into())).await);
+    assert!(needs_sign_in(&server, || AuthError::Token("interaction_required".into())).await);
+    assert!(!needs_sign_in(&server, || AuthError::Token("request failed".into())).await);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
