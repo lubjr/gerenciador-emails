@@ -5,6 +5,7 @@
 //! and the text never reaches a log (RN08).
 
 pub mod classifier;
+pub mod config;
 pub mod fake;
 
 pub use classifier::{
