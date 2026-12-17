@@ -22,7 +22,7 @@ param(
     [string] $Exe,
     [string] $Saida = "medidas-app.md",
     [int] $Rodadas = 2,
-    [int] $Assentar = 5
+    [int] $Assentar = 10
 )
 
 $ErrorActionPreference = "Stop"
@@ -80,6 +80,14 @@ for ($rodada = 1; $rodada -le $Rodadas; $rodada++) {
         }
         $abrir = $relogio.Elapsed.TotalSeconds
 
+        # A janela aparece antes do WebView2 subir. Espera os processos dele
+        # existirem (na partida a frio ele ainda cria a pasta de dados) e
+        # depois dá um tempo para a memória assentar.
+        $limite = [System.Diagnostics.Stopwatch]::StartNew()
+        while ((Measure-Memoria $app.Id).WebView -eq 0) {
+            if ($limite.Elapsed.TotalSeconds -gt 30) { throw "o WebView2 não subiu em 30 s" }
+            Start-Sleep -Milliseconds 250
+        }
         Start-Sleep -Seconds $Assentar
         $aberta = Measure-Memoria $app.Id
 
@@ -118,7 +126,7 @@ $tabela = @(
     ""
     "### Medidas do app no Windows ($env:COMPUTERNAME)"
     ""
-    "Metas da Arq 2: abrir em menos de $($MetaAbrirSegundos.ToString('0.0', $br)) s, menos de $MetaAbertaMB MB com a janela aberta e menos de $MetaFechadaMB MB com ela fechada. A memória soma o app e os processos do WebView2. A 1ª rodada é a partida a frio."
+    "Metas da Arq 2: abrir em menos de $($MetaAbrirSegundos.ToString('0.0', $br)) s, menos de $MetaAbertaMB MB com a janela aberta e menos de $MetaFechadaMB MB com ela fechada. A memória soma o app e os processos do WebView2: o conjunto de trabalho conta várias vezes as páginas que os processos dividem, a privada não. Abrir é o tempo até a janela aparecer, antes do conteúdo. A 1ª rodada é a partida a frio."
     ""
     "| Rodada | Abrir | Aberta: conjunto | Aberta: privada | Processos | Fechada: conjunto | Fechada: privada | Processos |"
     "|---|---|---|---|---|---|---|---|"
