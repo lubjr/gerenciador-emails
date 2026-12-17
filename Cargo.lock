@@ -3971,10 +3971,12 @@ dependencies = [
 name = "triador-ai"
 version = "0.0.1"
 dependencies = [
+ "keyring-core",
  "serde",
  "serde_json",
  "tokio",
  "triador-core",
+ "windows-native-keyring-store",
 ]
 
 [[package]]
