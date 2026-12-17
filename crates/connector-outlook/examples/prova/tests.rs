@@ -11,6 +11,7 @@ use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::*;
+use crate::steps::gone_after;
 
 const TEST_ACCOUNT: &str = "pessoa-de-teste@example.test";
 const OTHER_ACCOUNT: &str = "outra-pessoa@example.test";
@@ -239,6 +240,7 @@ async fn report_on_the_test_account_runs_every_step() {
         text.contains("1 e-mail(s) presentes, 1 removido(s)"),
         "{text}"
     );
+    assert!(text.contains("apagado de vez e sumiu na hora"), "{text}");
     let calls = fake.graph_calls().await;
     let moves = calls.iter().filter(|path| path.ends_with("/move")).count();
     let deletes = calls
@@ -295,6 +297,19 @@ async fn a_failed_delete_says_the_draft_was_left() {
     );
     assert!(text.contains("411"), "{text}");
     assert!(!text.contains("invented"), "{text}");
+}
+
+#[test]
+fn the_report_says_how_long_the_draft_took_to_go() {
+    assert_eq!(gone_after(Duration::from_millis(400)), "sumiu na hora");
+    assert_eq!(
+        gone_after(Duration::from_millis(1300)),
+        "sumiu depois de 1 segundo"
+    );
+    assert_eq!(
+        gone_after(Duration::from_secs(7)),
+        "sumiu depois de 7 segundos"
+    );
 }
 
 #[tokio::test]

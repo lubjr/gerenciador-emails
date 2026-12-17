@@ -25,7 +25,7 @@ Todos levam `--conta <endereço da conta de teste>`.
 - `prova delta`: lê as mudanças da Caixa de Entrada até o fim e conta.
 - `prova pasta`: garante a pasta "Triador teste" duas vezes. A segunda chamada tem de achar a mesma pasta.
 - `prova mover`: cria um rascunho de teste e manda mover para "Triador teste" duas vezes. A segunda chamada não move nada.
-- `prova apagar-rascunho`: cria um rascunho de teste, apaga esse rascunho de vez e confere que ele sumiu. Só apaga o rascunho que acabou de criar.
+- `prova apagar-rascunho`: cria um rascunho de teste, apaga esse rascunho de vez e confere que ele sumiu. Só apaga o rascunho que acabou de criar. O Outlook pode levar alguns segundos para apagar de vez, então a conferência olha de novo depois de 1, 2, 4, 8 e 15 segundos (30 segundos no total) e a linha diz quanto tempo o rascunho levou para sumir.
 - `prova relatorio`: roda delta, pasta, mover e apagar-rascunho e mostra uma linha por passo.
 
 Com qualquer conta que não seja a de teste, a ferramenta para sem fazer nada. Sem login, ela diz para rodar `prova login` primeiro.
