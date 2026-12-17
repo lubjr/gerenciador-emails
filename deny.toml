@@ -9,7 +9,13 @@ all-features = true
 # Crates sem manutenção e versões retiradas também.
 unmaintained = "all"
 yanked = "deny"
-ignore = []
+ignore = [
+    # O chrono foi marcado como sem manutenção: é aviso de abandono, não de
+    # vulnerabilidade, e não há versão corrigida. Ele vem pela oauth2, usada
+    # no login (M1-02). Revisar no início do M2: PKCE próprio ou uma oauth2
+    # sem chrono. Nosso código não usa chrono direto; para datas, time ou jiff.
+    { id = "RUSTSEC-2026-0543", reason = "chrono sem manutenção, vem pela oauth2; revisar no M2" },
+]
 
 [licenses]
 # Licenças permissivas e afins. Qualquer outra barra o PR.
@@ -53,6 +59,12 @@ allow = ["MPL-2.0"]
 [[licenses.exceptions]]
 crate = "selectors"
 allow = ["MPL-2.0"]
+
+# CDLA-Permissive-2.0 é uma licença permissiva para dados. Liberada só para a
+# lista de certificados raiz da Mozilla, que o reqwest com rustls traz.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
 
 [licenses.private]
 # As crates do workspace têm `publish = false` e não declaram licença.
