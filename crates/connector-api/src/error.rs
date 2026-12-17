@@ -6,8 +6,7 @@ use std::time::Duration;
 
 /// Why a connector call failed.
 ///
-/// Later cards add cases (for example a sign-in that expired), so match with
-/// a wildcard arm.
+/// More cases may come with other providers, so match with a wildcard arm.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConnectorError {
@@ -21,6 +20,14 @@ pub enum ConnectorError {
     NotFound,
     /// The provider could not be reached.
     Offline,
+    /// The sign-in is gone or was refused: the person has to sign in again.
+    SignInNeeded,
+    /// The delta cursor expired. Read the folder again from the start,
+    /// passing no cursor.
+    CursorExpired,
+    /// The provider answered something the connector does not handle. The
+    /// text says what, without any message content.
+    Unexpected(String),
 }
 
 impl fmt::Display for ConnectorError {
@@ -38,6 +45,11 @@ impl fmt::Display for ConnectorError {
             }
             Self::NotFound => f.write_str("the message or folder was not found"),
             Self::Offline => f.write_str("the mail provider could not be reached"),
+            Self::SignInNeeded => f.write_str("the mail account has to be signed in again"),
+            Self::CursorExpired => {
+                f.write_str("the change cursor expired: the folder has to be read again")
+            }
+            Self::Unexpected(what) => write!(f, "unexpected answer from the mail provider: {what}"),
         }
     }
 }
@@ -66,6 +78,9 @@ mod tests {
             ConnectorError::RateLimited { retry_after: None },
             ConnectorError::NotFound,
             ConnectorError::Offline,
+            ConnectorError::SignInNeeded,
+            ConnectorError::CursorExpired,
+            ConnectorError::Unexpected("status 400".into()),
         ];
 
         for case in cases {
