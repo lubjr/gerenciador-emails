@@ -1,0 +1,344 @@
+//! Graph calls against a fake server. No real account, no real token.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+use super::batch::BATCH_LIMIT;
+use super::*;
+
+fn token() -> AccessToken {
+    AccessToken::new("test-token".into())
+}
+
+fn client(server: &MockServer) -> GraphClient {
+    GraphClient::with_base(Url::parse(&format!("{}/v1.0/", server.uri())).unwrap()).with_retry(
+        RetryPolicy {
+            max_attempts: 3,
+            first_delay: Duration::from_millis(10),
+            max_delay: Duration::from_secs(5),
+        },
+    )
+}
+
+/// Answers a call that lacks the header with 418, so a missing header can
+/// never pass as success.
+async fn refuse_without_immutable_id(server: &MockServer) {
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(418))
+        .with_priority(10)
+        .mount(server)
+        .await;
+}
+
+/// Plays Graph's `$batch`: answers each call with `answer(call, round)`,
+/// where `round` counts the `$batch` calls from 0.
+struct FakeBatch<F> {
+    rounds: AtomicUsize,
+    answer: F,
+}
+
+impl<F: Fn(&Value, usize) -> Value + Send + Sync> Respond for FakeBatch<F> {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let round = self.rounds.fetch_add(1, Ordering::SeqCst);
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let calls = body["requests"].as_array().unwrap();
+        assert!(calls.len() <= BATCH_LIMIT);
+        let responses: Vec<Value> = calls
+            .iter()
+            .rev() // Graph does not promise the order.
+            .map(|call| {
+                if call["headers"]["Prefer"] != IMMUTABLE_ID {
+                    return json!({ "id": call["id"], "status": 418 });
+                }
+                (self.answer)(call, round)
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "responses": responses }))
+    }
+}
+
+fn fake_batch<F: Fn(&Value, usize) -> Value + Send + Sync>(answer: F) -> FakeBatch<F> {
+    FakeBatch {
+        rounds: AtomicUsize::new(0),
+        answer,
+    }
+}
+
+fn ok(call: &Value) -> Value {
+    json!({ "id": call["id"], "status": 200, "body": { "url": call["url"] } })
+}
+
+#[tokio::test]
+async fn every_call_asks_for_immutable_ids() {
+    let server = MockServer::start().await;
+    refuse_without_immutable_id(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders"))
+        .and(header("Prefer", IMMUTABLE_ID))
+        .and(header("Authorization", "Bearer test-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [] })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let answer = client(&server)
+        .send(&token(), &GraphRequest::get("me/mailFolders"))
+        .await
+        .unwrap();
+
+    assert_eq!(answer, json!({ "value": [] }));
+}
+
+#[tokio::test]
+async fn every_call_inside_a_batch_asks_for_immutable_ids() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/$batch"))
+        .and(header("Prefer", IMMUTABLE_ID))
+        .respond_with(fake_batch(|call, _| ok(call)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let requests = [
+        GraphRequest::get("me/messages/a"),
+        GraphRequest::with_body(
+            Method::POST,
+            "me/messages/b/move",
+            json!({ "destinationId": "x" }),
+        ),
+    ];
+
+    let results = client(&server)
+        .send_batch(&token(), &requests)
+        .await
+        .unwrap();
+
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+}
+
+#[tokio::test]
+async fn throttled_call_waits_for_retry_after_and_tries_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "2"))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "a" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let started = Instant::now();
+    let answer = client(&server)
+        .send(&token(), &GraphRequest::get("me/messages/a"))
+        .await
+        .unwrap();
+
+    assert_eq!(answer, json!({ "id": "a" }));
+    assert!(started.elapsed() >= Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn unavailable_to_the_limit_gives_up_with_a_clear_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(3)
+        .mount(&server)
+        .await;
+
+    let error = client(&server)
+        .send(&token(), &GraphRequest::get("me/messages"))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, GraphError::Unavailable { attempts: 3 }));
+    assert_eq!(
+        error.to_string(),
+        "Graph was still unavailable (503) after 3 tries"
+    );
+}
+
+#[tokio::test]
+async fn retry_after_beyond_the_longest_wait_gives_up_at_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "600"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client(&server)
+        .send(&token(), &GraphRequest::get("me/messages"))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(
+        error,
+        GraphError::Throttled { attempts: 1, retry_after: Some(wait) } if wait == Duration::from_secs(600)
+    ));
+}
+
+#[test]
+fn each_wait_is_longer_than_the_last_up_to_the_limit() {
+    let policy = RetryPolicy {
+        max_attempts: 6,
+        first_delay: Duration::from_secs(1),
+        max_delay: Duration::from_secs(10),
+    };
+    let waits: Vec<_> = (1..=6).map(|attempt| policy.wait(attempt, None)).collect();
+    let secs = |s| Some(Duration::from_secs(s));
+
+    assert_eq!(waits, [secs(1), secs(2), secs(4), secs(8), secs(10), None]);
+    assert_eq!(policy.wait(1, secs(3)), secs(3));
+    assert_eq!(policy.wait(3, secs(3)), secs(4));
+}
+
+#[tokio::test]
+async fn error_statuses_are_typed() {
+    let server = MockServer::start().await;
+    Mock::given(path("/v1.0/missing"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1.0/expired"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1.0/denied"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_json(json!({ "error": { "code": "ErrorAccessDenied", "message": "x" } })),
+        )
+        .mount(&server)
+        .await;
+    let graph = client(&server);
+    let token = token();
+    let send = async |path: &str| graph.send(&token, &GraphRequest::get(path)).await;
+
+    assert!(matches!(send("missing").await, Err(GraphError::NotFound)));
+    assert!(matches!(
+        send("expired").await,
+        Err(GraphError::Unauthorized)
+    ));
+    assert!(matches!(
+        send("denied").await,
+        Err(GraphError::Status { status: 403, code: Some(code) }) if code == "ErrorAccessDenied"
+    ));
+}
+
+#[tokio::test]
+async fn path_that_leaves_graph_is_refused_before_sending() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let graph = client(&server);
+
+    for path in [
+        "https://example.com/steal",
+        "//example.com/steal",
+        "../beta/me",
+    ] {
+        let request = GraphRequest::get(path);
+        assert!(matches!(
+            graph.send(&token(), &request).await,
+            Err(GraphError::InvalidPath)
+        ));
+        let batch = graph.send_batch(&token(), &[request]).await;
+        assert!(matches!(batch, Err(GraphError::InvalidPath)));
+    }
+}
+
+#[tokio::test]
+async fn forty_five_calls_go_in_three_batches_in_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/$batch"))
+        .respond_with(fake_batch(|call, _| ok(call)))
+        .expect(3)
+        .mount(&server)
+        .await;
+    let requests: Vec<_> = (0..45)
+        .map(|i| GraphRequest::get(format!("me/messages/m{i}")))
+        .collect();
+
+    let results = client(&server)
+        .send_batch(&token(), &requests)
+        .await
+        .unwrap();
+
+    assert_eq!(results.len(), 45);
+    for (i, result) in results.into_iter().enumerate() {
+        assert_eq!(result.unwrap()["url"], format!("/me/messages/m{i}"));
+    }
+}
+
+#[tokio::test]
+async fn throttled_item_in_a_batch_is_sent_again_alone() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/$batch"))
+        .respond_with(fake_batch(|call, round| {
+            match (call["url"].as_str(), round) {
+                (Some("/me/messages/busy"), 0) => {
+                    json!({ "id": call["id"], "status": 429, "headers": { "retry-after": "0" } })
+                }
+                (Some("/me/messages/gone"), _) => json!({ "id": call["id"], "status": 404 }),
+                (_, 0) | (Some("/me/messages/busy"), 1) => ok(call),
+                _ => panic!("sent again although it was answered: {call}"),
+            }
+        }))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let requests =
+        ["first", "busy", "gone"].map(|id| GraphRequest::get(format!("me/messages/{id}")));
+
+    let results = client(&server)
+        .send_batch(&token(), &requests)
+        .await
+        .unwrap();
+
+    assert!(results[0].is_ok());
+    assert_eq!(results[1].as_ref().unwrap()["url"], "/me/messages/busy");
+    assert!(matches!(results[2], Err(GraphError::NotFound)));
+}
+
+#[tokio::test]
+async fn batch_item_still_throttled_at_the_limit_gives_up_alone() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/$batch"))
+        .respond_with(fake_batch(|call, _| {
+            if call["url"] == "/me/messages/busy" {
+                json!({ "id": call["id"], "status": 503 })
+            } else {
+                ok(call)
+            }
+        }))
+        .expect(3)
+        .mount(&server)
+        .await;
+    let requests = ["first", "busy"].map(|id| GraphRequest::get(format!("me/messages/{id}")));
+
+    let results = client(&server)
+        .send_batch(&token(), &requests)
+        .await
+        .unwrap();
+
+    assert!(results[0].is_ok());
+    assert!(matches!(
+        results[1],
+        Err(GraphError::Unavailable { attempts: 3 })
+    ));
+}
