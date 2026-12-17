@@ -1,0 +1,75 @@
+//! Errors every mail connector reports in the same terms.
+
+use std::error::Error;
+use std::fmt;
+use std::time::Duration;
+
+/// Why a connector call failed.
+///
+/// Later cards add cases (for example a sign-in that expired), so match with
+/// a wildcard arm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConnectorError {
+    /// The provider asked to slow down. Retry after `retry_after` when it
+    /// says how long to wait.
+    RateLimited {
+        /// How long the provider asked to wait, when it said.
+        retry_after: Option<Duration>,
+    },
+    /// The message or folder no longer exists at the provider.
+    NotFound,
+    /// The provider could not be reached.
+    Offline,
+}
+
+impl fmt::Display for ConnectorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RateLimited {
+                retry_after: Some(wait),
+            } => write!(
+                f,
+                "the mail provider asked to retry in {} s",
+                wait.as_secs()
+            ),
+            Self::RateLimited { retry_after: None } => {
+                f.write_str("the mail provider asked to slow down")
+            }
+            Self::NotFound => f.write_str("the message or folder was not found"),
+            Self::Offline => f.write_str("the mail provider could not be reached"),
+        }
+    }
+}
+
+impl Error for ConnectorError {}
+
+/// Result of a connector call.
+pub type ConnectorResult<T> = Result<T, ConnectorError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limit_message_says_how_long_to_wait() {
+        let error = ConnectorError::RateLimited {
+            retry_after: Some(Duration::from_secs(2)),
+        };
+
+        assert_eq!(error.to_string(), "the mail provider asked to retry in 2 s");
+    }
+
+    #[test]
+    fn every_case_has_a_message() {
+        let cases = [
+            ConnectorError::RateLimited { retry_after: None },
+            ConnectorError::NotFound,
+            ConnectorError::Offline,
+        ];
+
+        for case in cases {
+            assert!(!case.to_string().is_empty());
+        }
+    }
+}
