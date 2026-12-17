@@ -19,3 +19,6 @@ node_modules/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Esquemas gerados pelo tauri-build
+/app/gen/
