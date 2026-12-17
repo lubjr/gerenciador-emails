@@ -4015,6 +4015,10 @@ version = "0.0.1"
 [[package]]
 name = "triador-eval"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "triador-store"
