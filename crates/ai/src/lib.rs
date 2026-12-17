@@ -6,6 +6,7 @@
 
 pub mod classifier;
 pub mod config;
+pub mod credential;
 pub mod fake;
 
 pub use classifier::{
