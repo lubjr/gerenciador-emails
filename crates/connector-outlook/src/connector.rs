@@ -8,12 +8,16 @@
 //! `permanentDelete` (RF19, RN02, Arq 5.6, 15 T5).
 
 use std::future::Future;
+#[cfg(feature = "permanent-delete")]
+use std::time::Duration;
 
 use oauth2::AccessToken;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Mutex;
+#[cfg(feature = "permanent-delete")]
+use tokio::time::Instant;
 use triador_connector_api::{
     ConnectorError, ConnectorResult, DeltaCursor, DeltaPage, FolderId, MailConnector, MessageId,
     MoveOutcome,
@@ -197,10 +201,24 @@ impl<T: TokenSource> OutlookConnector<T> {
 
     /// Proves that deleting for good works, on a draft made for the proof:
     /// creates the draft, deletes it for good and checks it is gone. It never
-    /// touches any other message (RF30, Arq 14 P4). On failure it says which
-    /// step stopped, so the owner knows whether the draft was left behind.
+    /// touches any other message (RF30, Arq 14 P4). Outlook may take a few
+    /// seconds to really delete, so the check looks again after 1, 2, 4, 8
+    /// and 15 s, 30 s in all, and answers how long the draft took to go. On
+    /// failure it says which step stopped, so the owner knows whether the
+    /// draft was left behind.
     #[cfg(feature = "permanent-delete")]
-    pub async fn prove_permanent_delete(&self) -> Result<(), DeleteProofError> {
+    pub async fn prove_permanent_delete(&self) -> Result<Duration, DeleteProofError> {
+        self.prove_permanent_delete_waiting(&DELETE_CHECK_WAITS)
+            .await
+    }
+
+    /// [`Self::prove_permanent_delete`] with the pauses given, so tests don't
+    /// wait for real.
+    #[cfg(feature = "permanent-delete")]
+    async fn prove_permanent_delete_waiting(
+        &self,
+        waits: &[Duration],
+    ) -> Result<Duration, DeleteProofError> {
         let failed = |stage| move |error| DeleteProofError { stage, error };
         let draft = self
             .create_test_draft()
@@ -210,17 +228,26 @@ impl<T: TokenSource> OutlookConnector<T> {
             .await
             .map_err(failed(DeleteProofStage::Delete))?;
         let check = failed(DeleteProofStage::Check);
-        let token = self.token().await.map_err(check)?;
         let look = GraphRequest::get(format!(
             "me/messages/{}?$select=id",
             segment(draft.as_str())
         ));
-        match self.graph.send(&token, &look).await {
-            Err(GraphError::NotFound) => Ok(()),
-            Ok(_) => Err(check(ConnectorError::Unexpected(
-                "the draft is still there".into(),
-            ))),
-            Err(error) => Err(check(connector_error(error))),
+        let deleted = Instant::now();
+        let mut waits = waits.iter();
+        loop {
+            let token = self.token().await.map_err(check)?;
+            match self.graph.send(&token, &look).await {
+                Err(GraphError::NotFound) => return Ok(deleted.elapsed()),
+                Ok(_) => {}
+                Err(error) => return Err(check(connector_error(error))),
+            }
+            let Some(&wait) = waits.next() else {
+                return Err(check(ConnectorError::Unexpected(format!(
+                    "the draft is still there after {} s",
+                    deleted.elapsed().as_secs()
+                ))));
+            };
+            tokio::time::sleep(wait).await;
         }
     }
 
@@ -338,6 +365,17 @@ fn sign_in_error(error: AuthError) -> ConnectorError {
 
 /// The subject of the drafts made by [`OutlookConnector::create_test_draft`].
 pub const TEST_DRAFT_SUBJECT: &str = "Triador: test draft";
+
+/// The pauses between the looks that check a deleted draft is gone:
+/// Outlook may answer the delete before the draft really goes.
+#[cfg(feature = "permanent-delete")]
+const DELETE_CHECK_WAITS: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(15),
+];
 
 /// The step of the delete proof that stopped.
 #[cfg(feature = "permanent-delete")]

@@ -158,13 +158,25 @@ pub async fn move_twice<T: TokenSource>(connector: &OutlookConnector<T>) -> Line
 /// Makes a test draft, deletes that draft for good and checks it is gone.
 pub async fn delete_draft<T: TokenSource>(connector: &OutlookConnector<T>) -> Line {
     timed("apagar-rascunho", async {
-        connector
+        let took = connector
             .prove_permanent_delete()
             .await
             .map_err(|failure| delete_failure(&failure))?;
-        Ok("o rascunho de teste foi criado, apagado de vez e sumiu".into())
+        Ok(format!(
+            "o rascunho de teste foi criado, apagado de vez e {}",
+            gone_after(took)
+        ))
     })
     .await
+}
+
+/// How long the deleted draft took to go, as the report says it.
+pub fn gone_after(took: Duration) -> String {
+    match took.as_secs() {
+        0 => "sumiu na hora".into(),
+        1 => "sumiu depois de 1 segundo".into(),
+        secs => format!("sumiu depois de {secs} segundos"),
+    }
 }
 
 /// The report line for a failed delete proof: which step stopped and

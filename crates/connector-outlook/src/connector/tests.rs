@@ -436,6 +436,9 @@ async fn without_the_feature_nothing_deletes_for_good() {
 mod with_the_feature {
     use super::*;
 
+    /// Pauses short enough that the tests do not wait for real.
+    const SHORT_WAITS: [Duration; 2] = [Duration::from_millis(5), Duration::from_millis(10)];
+
     #[tokio::test]
     async fn the_port_alone_never_deletes() {
         let server = MockServer::start().await;
@@ -555,11 +558,65 @@ mod with_the_feature {
             .await;
 
         let failure = connector(&server)
-            .prove_permanent_delete()
+            .prove_permanent_delete_waiting(&SHORT_WAITS)
             .await
             .unwrap_err();
         assert_eq!(failure.stage, DeleteProofStage::Check);
         assert!(matches!(failure.error, ConnectorError::Unexpected(_)));
+        assert!(failure.to_string().contains("still there"), "{failure}");
+        let looks = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == "GET")
+            .count();
+        assert_eq!(looks, SHORT_WAITS.len() + 1);
+    }
+
+    #[tokio::test]
+    async fn proof_waits_for_a_draft_that_goes_late() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({ "id": "draft-1", "isDraft": true })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages/draft-1/permanentDelete"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1.0/me/messages/draft-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "draft-1" })))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1.0/me/messages/draft-1"))
+            .respond_with(graph_error(404, "ErrorItemNotFound"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let took = connector(&server)
+            .prove_permanent_delete_waiting(&SHORT_WAITS)
+            .await
+            .unwrap();
+        assert!(took >= SHORT_WAITS[0], "{took:?}");
+    }
+
+    #[test]
+    fn the_check_waits_thirty_seconds_at_most() {
+        let total: Duration = DELETE_CHECK_WAITS.iter().sum();
+        assert_eq!(total, Duration::from_secs(30));
+        assert!(DELETE_CHECK_WAITS.is_sorted());
     }
 
     #[tokio::test]
