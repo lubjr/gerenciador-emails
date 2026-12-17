@@ -311,6 +311,58 @@ async fn setup_problem_is_not_retried_as_offline() {
     }
 }
 
+async fn signed_in_as(upn: &str, mail: Option<&str>, asked: &str) -> bool {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me"))
+        .and(query_param("$select", "userPrincipalName,mail"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "userPrincipalName": upn, "mail": mail })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    connector(&server).is_signed_in_as(asked).await.unwrap()
+}
+
+#[tokio::test]
+async fn account_is_matched_by_sign_in_name_or_mail_ignoring_case() {
+    assert!(signed_in_as("pessoa@example.test", None, "Pessoa@Example.test").await);
+    assert!(
+        signed_in_as(
+            "id-123",
+            Some("pessoa@example.test"),
+            " pessoa@example.test "
+        )
+        .await
+    );
+    assert!(
+        !signed_in_as(
+            "outra@example.test",
+            Some("outra@example.test"),
+            "pessoa@example.test"
+        )
+        .await
+    );
+}
+
+#[tokio::test]
+async fn test_draft_that_is_not_a_draft_is_refused() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/me/messages"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(json!({ "id": "message-9", "isDraft": false })),
+        )
+        .mount(&server)
+        .await;
+
+    let outcome = connector(&server).create_test_draft().await;
+    assert!(matches!(outcome, Err(ConnectorError::Unexpected(_))));
+}
+
 /// Calls every method of the port, as the app will.
 async fn use_the_port(connector: &impl MailConnector) {
     let inbox = FolderId::new("inbox");
