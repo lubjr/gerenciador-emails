@@ -7,6 +7,14 @@ cargo build --workspace
 cargo test --workspace
 ```
 
+No Linux, a casca do Tauri pede algumas bibliotecas do sistema. No Ubuntu e no Debian:
+
+```sh
+sudo apt-get install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+```
+
+No Windows, precisa do WebView2, que já vem no Windows 10 e no 11.
+
 ## Front-end
 
 Precisa do Node.js na versão LTS. Os comandos rodam dentro de `ui/`:
@@ -18,6 +26,24 @@ npm run lint    # Prettier (npm run format corrige)
 npm test        # Vitest
 npm run build   # gera os arquivos estáticos em ui/dist
 ```
+
+## App e instalador
+
+Para abrir o app em modo de desenvolvimento, deixe o `npm run dev` rodando em `ui/` e, em outro terminal, na raiz:
+
+```sh
+cargo run -p triador-app
+```
+
+Para gerar o instalador do Windows, primeiro rode `npm ci` e `npm run build` em `ui/` e depois, na raiz:
+
+```sh
+./ui/node_modules/.bin/tauri build
+```
+
+O instalador sai em `target/release/bundle/nsis/`, com o nome `Triador_<versão>_x64-setup.exe`. Ele instala só para o usuário, sem pedir administrador. O CI gera o mesmo instalador em todo PR, no job "Installer (Windows)", e deixa o arquivo como artefato da execução.
+
+O ícone em `app/icons/` é provisório.
 
 ## Estrutura
 
