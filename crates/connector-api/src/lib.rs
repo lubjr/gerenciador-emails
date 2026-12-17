@@ -1,7 +1,5 @@
 //! MailConnector port shared by every mail provider.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_compiles() {}
-}
+mod ids;
+
+pub use ids::{FolderId, MessageId};
