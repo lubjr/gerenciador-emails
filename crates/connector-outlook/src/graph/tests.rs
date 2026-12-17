@@ -431,3 +431,96 @@ fn only_reads_count_as_read_only() {
     assert!(batch(json!([{ "method": "GET" }, { "method": "GET" }])).is_read_only());
     assert!(!batch(json!([{ "method": "GET" }, { "method": "POST" }])).is_read_only());
 }
+
+/// What Graph's front end can send in place of JSON, such as an HTML page
+/// for 411 Length Required. Invented text.
+const NOT_JSON: &str = "<html><body>Pagina de erro inventada</body></html>";
+
+fn not_json(status: u16, content_type: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_raw(NOT_JSON, content_type)
+}
+
+#[tokio::test]
+async fn error_status_without_json_keeps_the_status() {
+    let server = MockServer::start().await;
+    Mock::given(path("/v1.0/me/messages/gone"))
+        .respond_with(not_json(404, "text/plain"))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1.0/me/messages/x/permanentDelete"))
+        .respond_with(not_json(411, "text/html; charset=us-ascii"))
+        .mount(&server)
+        .await;
+    let client = client(&server);
+
+    let gone = client
+        .send(&token(), &GraphRequest::get("me/messages/gone"))
+        .await;
+    assert!(matches!(gone, Err(GraphError::NotFound)), "{gone:?}");
+
+    let delete = GraphRequest {
+        method: Method::POST,
+        path: "me/messages/x/permanentDelete".into(),
+        body: None,
+    };
+    let refused = client.send(&token(), &delete).await;
+    assert!(
+        matches!(
+            refused,
+            Err(GraphError::Status {
+                status: 411,
+                code: None
+            })
+        ),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn throttling_without_json_is_still_retried() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(not_json(503, "text/plain"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [] })))
+        .mount(&server)
+        .await;
+    let answer = client(&server)
+        .send(&token(), &GraphRequest::get("me/mailFolders"))
+        .await
+        .unwrap();
+    assert_eq!(answer, json!({ "value": [] }));
+}
+
+#[tokio::test]
+async fn success_without_json_says_status_and_content_type_only() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(not_json(200, "text/html; charset=utf-8"))
+        .mount(&server)
+        .await;
+    let error = client(&server)
+        .send(&token(), &GraphRequest::get("me/mailFolders"))
+        .await
+        .unwrap_err();
+    let shown = error.to_string();
+    assert!(matches!(error, GraphError::BadAnswer(_)), "{error:?}");
+    assert!(shown.contains("status 200"), "{shown}");
+    assert!(shown.contains("content-type text/html"), "{shown}");
+    assert!(!shown.contains("inventada"), "{shown}");
+    assert!(!shown.contains("charset"), "{shown}");
+}
+
+#[test]
+fn content_type_keeps_only_a_plain_media_type() {
+    use reqwest::header::HeaderValue;
+    let read = |value: &str| content_type(Some(&HeaderValue::from_str(value).unwrap()));
+    assert_eq!(content_type(None), "none");
+    assert_eq!(read("Text/HTML; charset=utf-8"), "text/html");
+    assert_eq!(read("application/json"), "application/json");
+    assert_eq!(read("texto com espaco"), "unknown");
+    assert_eq!(read(&"a".repeat(100)), "unknown");
+}
