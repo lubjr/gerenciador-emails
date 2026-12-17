@@ -66,6 +66,13 @@ allow = ["MPL-2.0"]
 crate = "webpki-root-certs"
 allow = ["CDLA-Permissive-2.0"]
 
+# O código-fonte do SQLCipher (M1-12) vem com a bênção do SQLite (domínio
+# público, "blessing") e com a libtomcrypt (WTFPL), que fica no pacote mas não
+# é compilada: o SQLCipher usa o OpenSSL embutido. Liberadas só para ele.
+[[licenses.exceptions]]
+crate = "sqlcipher-src"
+allow = ["blessing", "WTFPL"]
+
 [licenses.private]
 # As crates do workspace têm `publish = false` e não declaram licença.
 ignore = true
