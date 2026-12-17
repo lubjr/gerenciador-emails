@@ -6,7 +6,7 @@ A ferramenta `prova.exe` testa o conector do Outlook numa conta de teste: login,
 
 ## Antes de rodar
 
-1. Baixe o artefato `prova` do job "Proof tool (Windows)" no CI e tire o `prova.exe` do zip. Não precisa instalar nada.
+1. Baixe o artefato `prova` do job "Proof tool (Windows)" no CI e tire o `prova.exe` do zip. Não precisa instalar nada. O repositório é público, então qualquer pessoa logada no GitHub pode baixar esse artefato: ele não é um binário interno e não leva segredo nenhum.
 2. Na pasta onde vai rodar, crie `local-data/outlook.json` com o client ID do app no Entra:
 
    ```json
@@ -32,6 +32,6 @@ Com qualquer conta que não seja a de teste, a ferramenta para sem fazer nada. S
 
 ## O que fica na conta de teste
 
-- Cada `mover` deixa um rascunho de teste na pasta "Triador teste". Pode apagar à mão.
+- Cada `mover` deixa um rascunho de teste na pasta "Triador teste", e o `relatorio` também, porque roda o `mover`. Para limpar à mão: no Outlook, abra a pasta "Triador teste", selecione os rascunhos de teste e apague. Eles vão para Itens Excluídos; esvazie essa pasta se quiser que sumam de vez. A pasta "Triador teste" pode ficar, porque a próxima prova usa a mesma.
 - Se o `apagar-rascunho` falhar no meio, o rascunho de teste que ele criou fica em Rascunhos. Pode apagar à mão.
 - O login fica guardado no Gerenciador de Credenciais do Windows. Para tirar, apague a credencial que tem `io.github.lubjr.triador` no nome.
