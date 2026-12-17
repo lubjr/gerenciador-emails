@@ -1,0 +1,26 @@
+{
+  "@odata.etag": "W/\"CQAAABYAAAA0\"",
+  "id": "{id}",
+  "parentFolderId": "folder-inbox",
+  "subject": "Oferta inventada para teste",
+  "from": {
+    "emailAddress": { "name": "Loja de Exemplo", "address": "ofertas@example.com" }
+  },
+  "receivedDateTime": "2026-12-01T13:45:00Z",
+  "bodyPreview": "Corpo inventado, sem e-mail real.",
+  "hasAttachments": false,
+  "body": {
+    "contentType": "html",
+    "content": "<html><body><p>Corpo inventado, sem e-mail real.</p></body></html>"
+  },
+  "webLink": "https://outlook.live.com/owa/?ItemID={id}&exvsurl=1&viewmodel=ReadMessageItem",
+  "internetMessageHeaders": [
+    { "name": "Received", "value": "from mail.example.com by mx.example.net" },
+    { "name": "list-unsubscribe", "value": "<https://example.com/sair>, <mailto:sair@example.com>" },
+    { "name": "Authentication-Results", "value": "spf=pass smtp.mailfrom=example.com" },
+    { "name": "Authentication-Results", "value": "dkim=pass header.d=example.com" }
+  ],
+  "singleValueExtendedProperties": [
+    { "id": "Integer 0xe08", "value": "48213" }
+  ]
+}

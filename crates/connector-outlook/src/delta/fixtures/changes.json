@@ -1,0 +1,28 @@
+{
+  "@odata.context": "{base}$metadata#Collection(message)",
+  "@odata.deltaLink": "{base}me/mailFolders/inbox/messages/delta?$deltatoken=round-two",
+  "value": [
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "@odata.etag": "W/\"CQAAABYAAAA0\"",
+      "id": "msg-004",
+      "parentFolderId": "folder-inbox"
+    },
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "@odata.etag": "W/\"CQAAABYAAAA1\"",
+      "id": "msg-moved-in",
+      "parentFolderId": "folder-inbox"
+    },
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "id": "msg-002",
+      "@removed": { "reason": "deleted" }
+    },
+    {
+      "@odata.type": "#microsoft.graph.message",
+      "id": "msg-003",
+      "@removed": { "reason": "deleted" }
+    }
+  ]
+}
