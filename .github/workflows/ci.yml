@@ -80,6 +80,22 @@ jobs:
       - name: Build
         run: npm run build
 
+  deny:
+    name: Dependencies (cargo deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3
+      # Vulnerabilidades, licenças, crates duplicadas e origem das crates (deny.toml).
+      - name: Check dependencies
+        run: cargo deny --all-features check
+
   installer:
     name: Installer (Windows)
     runs-on: windows-latest
