@@ -12,7 +12,7 @@ mod retry;
 use std::time::Duration;
 
 use oauth2::AccessToken;
-use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
+use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
 use url::Url;
@@ -178,6 +178,10 @@ impl GraphClient {
             builder = builder
                 .header(CONTENT_TYPE, "application/json")
                 .body(body.to_string());
+        } else if request.method != Method::GET {
+            // A POST with no body, such as `permanentDelete`, still says its
+            // length: Graph's front end refuses it otherwise (411).
+            builder = builder.header(CONTENT_LENGTH, "0");
         }
         let response = builder
             .send()

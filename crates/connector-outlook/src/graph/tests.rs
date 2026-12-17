@@ -524,3 +524,22 @@ fn content_type_keeps_only_a_plain_media_type() {
     assert_eq!(read("texto com espaco"), "unknown");
     assert_eq!(read(&"a".repeat(100)), "unknown");
 }
+
+#[tokio::test]
+async fn a_post_without_a_body_says_its_length() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/me/messages/x/permanentDelete"))
+        .and(header("content-length", "0"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let delete = GraphRequest {
+        method: Method::POST,
+        path: "me/messages/x/permanentDelete".into(),
+        body: None,
+    };
+    let answer = client(&server).send(&token(), &delete).await.unwrap();
+    assert_eq!(answer, Value::Null);
+}
