@@ -1,0 +1,63 @@
+name: Custo do SQLCipher
+
+# Benchmark do banco com e sem criptografia (M1-12), em Linux e no runner
+# Windows. Os números saem no resumo do job. Roda quando o store muda e sob
+# demanda; os tempos do runner são indicativos, não um teste que reprova.
+on:
+  pull_request:
+    paths:
+      - crates/store/**
+      - Cargo.lock
+      - .github/workflows/sqlcipher.yml
+  push:
+    branches: [main]
+    paths:
+      - crates/store/**
+      - Cargo.lock
+      - .github/workflows/sqlcipher.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sqlcipher-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bench:
+    name: SQLCipher cost (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # O OpenSSL entra só pelo SQLCipher; nenhuma outra crate pode trazê-lo.
+      - name: OpenSSL only under rusqlite
+        shell: bash
+        run: |
+          cargo tree -i openssl-sys --workspace --all-features --target all --prefix none --edges normal \
+            | sort -u | tee openssl-tree.txt
+          grep -q '^rusqlite ' openssl-tree.txt
+          others=$(grep -v -E '^(openssl-sys|libsqlite3-sys|rusqlite|triador-store) ' openssl-tree.txt || true)
+          if [ -n "$others" ]; then
+            echo "OpenSSL chegando por outro caminho:"
+            echo "$others"
+            exit 1
+          fi
+      - name: Benchmark
+        run: cargo bench -p triador-store --bench sqlcipher

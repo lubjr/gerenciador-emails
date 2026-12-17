@@ -8,3 +8,16 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# SQLCipher compilado junto, com o OpenSSL embutido só para ele (Arq 15, T3).
+# O resto do app segue com rustls.
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+# Custo do SQLCipher (M1-12): `cargo bench -p triador-store --bench sqlcipher`.
+[[bench]]
+name = "sqlcipher"
+harness = false
