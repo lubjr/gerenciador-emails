@@ -10,21 +10,8 @@ Em desenvolvimento, versão alfa.
 
 Rust, Tauri 2 + Svelte 5, SQLite, Microsoft Graph e Vertex AI (Gemini).
 
-## Estrutura
-
-- `crates/`: o núcleo em Rust (domínio, conectores, IA, banco, sincronização e avaliação).
-- `app/`: a casca do Tauri.
-- `local-data/`: dados locais de teste. A pasta é ignorada pelo Git e nada dela vai para o repositório.
-
-## Como compilar
-
-Precisa do [rustup](https://rustup.rs). O arquivo `rust-toolchain.toml` escolhe a versão estável do Rust sozinho.
-
-```sh
-cargo build --workspace
-cargo test --workspace
-```
-
 ## Documentação
 
-A documentação técnica vai ficar na pasta `docs/`, que ainda será criada.
+- [Como compilar](docs/como-compilar.md)
+- [Guia de contribuição](CONTRIBUTING.md)
+- [Decisões técnicas (ADRs)](docs/adr/)
