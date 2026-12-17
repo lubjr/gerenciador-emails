@@ -69,6 +69,14 @@ pub enum Model {
 }
 
 impl Model {
+    /// Every model the app may use.
+    pub const ALL: [Self; 2] = [Self::Flash35Lite, Self::Flash25Lite];
+
+    /// The model with this ID in Vertex AI.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|model| model.id() == id)
+    }
+
     /// The model's ID in Vertex AI.
     pub const fn id(self) -> &'static str {
         match self {
@@ -97,6 +105,21 @@ pub struct GeminiConfig {
 }
 
 impl GeminiConfig {
+    /// Settings given in code, such as the eval tool's command line.
+    pub fn new(
+        project_id: impl Into<String>,
+        region: Region,
+        model: Model,
+    ) -> Result<Self, ConfigError> {
+        let config = Self {
+            project_id: project_id.into(),
+            region,
+            model,
+        };
+        config.check()?;
+        Ok(config)
+    }
+
     /// Reads the settings from JSON text.
     pub fn from_json(text: &str) -> Result<Self, ConfigError> {
         let config: Self = serde_json::from_str(text).map_err(|error| {
@@ -229,6 +252,22 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    #[test]
+    fn settings_from_code_are_checked_too() {
+        let config =
+            GeminiConfig::new("triador-teste", Region::UsCentral1, Model::Flash25Lite).unwrap();
+        assert!(config.endpoint().contains("gemini-2.5-flash-lite"));
+        assert_eq!(
+            GeminiConfig::new("x/../y", Region::default(), Model::default()),
+            Err(ConfigError::InvalidProject)
+        );
+        assert_eq!(
+            Model::from_id("gemini-3.5-flash-lite"),
+            Some(Model::Flash35Lite)
+        );
+        assert_eq!(Model::from_id("gemini-pro"), None);
     }
 
     #[test]
