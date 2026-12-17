@@ -17,6 +17,7 @@ fn main() {
             let guard = logging::init(&dir).map_err(|error| error as Box<dyn std::error::Error>)?;
             // The guard lives as long as the app, so the last lines reach the file.
             app.manage(guard);
+            logging::install_panic_hook();
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "app started");
             Ok(())
         })

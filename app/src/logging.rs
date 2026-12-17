@@ -47,6 +47,32 @@ pub fn init(dir: &Path) -> Result<WorkerGuard, Box<dyn Error + Send + Sync>> {
     Ok(guard)
 }
 
+/// Logs where a panic happened: file, line, column and thread, never the
+/// panic message, which can carry any value from the code that panicked.
+///
+/// Development builds also keep the default hook, which prints the message
+/// to the terminal; production builds have no terminal.
+pub fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let current = std::thread::current();
+        let thread = current.name().unwrap_or("unnamed");
+        match info.location() {
+            Some(location) => tracing::error!(
+                file = location.file(),
+                line = location.line(),
+                column = location.column(),
+                thread,
+                "panic"
+            ),
+            None => tracing::error!(thread, "panic at an unknown location"),
+        }
+        if cfg!(debug_assertions) {
+            previous(info);
+        }
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -57,7 +83,7 @@ mod tests {
 
     use triador_core::sensitive::Sensitive;
 
-    use super::{MAX_FILES, file_appender};
+    use super::{MAX_FILES, file_appender, install_panic_hook};
 
     fn file_names(dir: &Path) -> BTreeSet<String> {
         fs::read_dir(dir)
@@ -120,5 +146,49 @@ mod tests {
         assert!(text.contains("[redacted]"), "log: {text}");
         assert!(!text.contains("Fatura"), "leaked: {text}");
         assert!(!text.contains("example.com"), "leaked: {text}");
+    }
+
+    #[test]
+    fn panics_are_logged_with_their_location_but_not_their_message() {
+        use std::io::Write;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+        impl Write for Buffer {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+
+        let default_hook = std::panic::take_hook();
+        install_panic_hook();
+        let line = line!() + 3;
+        let result = tracing::subscriber::with_default(subscriber, || {
+            std::panic::catch_unwind(|| {
+                panic!("subject: Fatura vencida de dezembro");
+            })
+        });
+        std::panic::set_hook(default_hook);
+
+        assert!(result.is_err());
+        let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("panic"), "log: {text}");
+        assert!(text.contains("logging.rs"), "log: {text}");
+        assert!(text.contains(&format!("line={line}")), "log: {text}");
+        assert!(!text.contains("Fatura"), "leaked: {text}");
     }
 }
