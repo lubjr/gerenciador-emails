@@ -3972,11 +3972,15 @@ name = "triador-ai"
 version = "0.0.1"
 dependencies = [
  "keyring-core",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "triador-core",
  "windows-native-keyring-store",
+ "wiremock",
 ]
 
 [[package]]
