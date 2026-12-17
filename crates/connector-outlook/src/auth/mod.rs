@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use oauth2::basic::{BasicClient, BasicRequestTokenError, BasicTokenResponse};
 use oauth2::{
     AccessToken, AuthType, AuthUrl, ClientId, CsrfToken, EndpointNotSet, EndpointSet,
-    PkceCodeChallenge, RedirectUrl, RefreshToken, Scope, TokenResponse, TokenUrl,
+    PkceCodeChallenge, RedirectUrl, RefreshToken, RequestTokenError, Scope, TokenResponse,
+    TokenUrl,
 };
 use serde::Deserialize;
 use url::Url;
@@ -62,8 +63,15 @@ pub enum AuthError {
     TimedOut,
     /// Nothing is saved: the user has to sign in.
     NotSignedIn,
-    /// The token endpoint refused or could not be reached.
-    Token(String),
+    /// The token endpoint answered with this OAuth error code, such as
+    /// `invalid_grant`. Only the code: the description may echo the request.
+    TokenRefused(String),
+    /// The token endpoint could not be reached.
+    TokenUnreachable(String),
+    /// The token endpoint answered something that is not a usable token.
+    BadTokenAnswer(String),
+    /// The sign-in authority in the configuration is not a valid URL.
+    InvalidAuthority,
     /// The credential store failed.
     Vault(keyring_core::Error),
     /// The local address or the browser failed.
@@ -78,7 +86,12 @@ impl fmt::Display for AuthError {
             Self::BadRedirect => f.write_str("the sign-in answer has no code"),
             Self::TimedOut => f.write_str("the sign-in was not finished in time"),
             Self::NotSignedIn => f.write_str("no account is signed in"),
-            Self::Token(reason) => write!(f, "the token request failed: {reason}"),
+            Self::TokenRefused(code) => write!(f, "the token request was refused ({code})"),
+            Self::TokenUnreachable(reason) => {
+                write!(f, "the token endpoint could not be reached: {reason}")
+            }
+            Self::BadTokenAnswer(reason) => write!(f, "the token answer is not usable: {reason}"),
+            Self::InvalidAuthority => f.write_str("the sign-in authority is not a valid URL"),
             Self::Vault(error) => write!(f, "the credential store failed: {error}"),
             Self::Io(error) => write!(f, "the sign-in could not run: {error}"),
         }
@@ -91,10 +104,15 @@ impl From<BasicRequestTokenError<reqwest::Error>> for AuthError {
     fn from(error: BasicRequestTokenError<reqwest::Error>) -> Self {
         match error {
             // Only the error code: the description may echo the request.
-            oauth2::RequestTokenError::ServerResponse(response) => {
-                Self::Token(response.error().to_string())
+            RequestTokenError::ServerResponse(response) => {
+                Self::TokenRefused(response.error().to_string())
             }
-            other => Self::Token(other.to_string()),
+            RequestTokenError::Request(error) => {
+                Self::TokenUnreachable(error.without_url().to_string())
+            }
+            // Not the body: it may hold a token.
+            RequestTokenError::Parse(..) => Self::BadTokenAnswer("not a token answer".into()),
+            RequestTokenError::Other(reason) => Self::BadTokenAnswer(reason),
         }
     }
 }
@@ -107,7 +125,7 @@ fn oauth_client(config: &AuthConfig) -> Result<Client, AuthError> {
             .authority
             .join(path)
             .map(|url| url.to_string())
-            .map_err(|_| AuthError::Token("the authority is not a valid URL".into()))
+            .map_err(|_| AuthError::InvalidAuthority)
     };
     Ok(BasicClient::new(ClientId::new(config.client_id.clone()))
         .set_auth_type(AuthType::RequestBody)
@@ -193,9 +211,8 @@ impl Session {
                 vault.save(refresh)?;
                 refresh.clone()
             }
-            None => {
-                previous.ok_or_else(|| AuthError::Token("no refresh token was returned".into()))?
-            }
+            None => previous
+                .ok_or_else(|| AuthError::BadTokenAnswer("no refresh token was returned".into()))?,
         };
         Ok(Self {
             client,

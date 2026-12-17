@@ -194,11 +194,12 @@ const SIGN_IN_GONE: [&str; 4] = [
 
 fn sign_in_error(error: AuthError) -> ConnectorError {
     match error {
-        AuthError::Token(code) if SIGN_IN_GONE.contains(&code.as_str()) => {
+        AuthError::TokenRefused(code) if SIGN_IN_GONE.contains(&code.as_str()) => {
             ConnectorError::SignInNeeded
         }
-        // Anything else from the token endpoint is most likely the network.
-        AuthError::Token(_) => ConnectorError::Offline,
+        // Another code is a setup problem, such as a wrong client ID: trying
+        // again would fail the same way.
+        AuthError::TokenUnreachable(_) => ConnectorError::Offline,
         AuthError::NotSignedIn | AuthError::Denied(_) => ConnectorError::SignInNeeded,
         other => ConnectorError::Unexpected(other.to_string()),
     }
