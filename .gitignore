@@ -1,0 +1,21 @@
+# Rust
+/target/
+
+# Front-end
+node_modules/
+/ui/dist/
+
+# Dados locais: relatórios de prova, exportações e qualquer dado real.
+# Nada desta pasta vai para commit.
+/local-data/
+
+# Segredos e configuração local
+.env
+.env.*
+
+# Editores e sistema
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
