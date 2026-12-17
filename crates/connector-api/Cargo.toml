@@ -6,5 +6,10 @@ edition.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# Deleting for good exists only with this feature: off by default and in
+# every alpha build (Arq 5.6, 15 T5).
+permanent-delete = []
+
 [lints]
 workspace = true
