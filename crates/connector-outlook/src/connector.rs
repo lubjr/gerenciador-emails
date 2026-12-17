@@ -200,13 +200,33 @@ impl<T: TokenSource> OutlookConnector<T> {
     /// touches any other message (RF30, Arq 14 P4).
     #[cfg(feature = "permanent-delete")]
     pub async fn prove_permanent_delete(&self) -> ConnectorResult<()> {
+        let draft = self.create_test_draft().await?;
+        self.delete_permanently(&draft).await?;
+        let token = self.token().await?;
+        let look = GraphRequest::get(format!(
+            "me/messages/{}?$select=id",
+            segment(draft.as_str())
+        ));
+        match self.graph.send(&token, &look).await {
+            Err(GraphError::NotFound) => Ok(()),
+            Ok(_) => Err(ConnectorError::Unexpected(
+                "the draft is still there".into(),
+            )),
+            Err(error) => Err(connector_error(error)),
+        }
+    }
+
+    /// Creates a draft with invented text, made only for tests, and checks
+    /// that Graph made it a draft. It sits in Drafts until a test moves or
+    /// deletes it.
+    pub async fn create_test_draft(&self) -> ConnectorResult<MessageId> {
         let token = self.token().await?;
         let draft = GraphRequest::with_body(
             Method::POST,
             "me/messages",
             json!({
-                "subject": "Triador: delete test draft",
-                "body": { "contentType": "text", "content": "Made to be deleted for good." },
+                "subject": "Triador: test draft",
+                "body": { "contentType": "text", "content": "Made by a Triador test. Safe to delete." },
             }),
         );
         let created = self
@@ -219,22 +239,29 @@ impl<T: TokenSource> OutlookConnector<T> {
                 "the test message is not a draft".into(),
             ));
         }
-        let draft = created["id"]
+        created["id"]
             .as_str()
             .map(MessageId::new)
-            .ok_or_else(|| ConnectorError::Unexpected("a new draft without an ID".into()))?;
-        self.delete_permanently(&draft).await?;
-        let look = GraphRequest::get(format!(
-            "me/messages/{}?$select=id",
-            segment(draft.as_str())
-        ));
-        match self.graph.send(&token, &look).await {
-            Err(GraphError::NotFound) => Ok(()),
-            Ok(_) => Err(ConnectorError::Unexpected(
-                "the draft is still there".into(),
-            )),
-            Err(error) => Err(connector_error(error)),
-        }
+            .ok_or_else(|| ConnectorError::Unexpected("a new draft without an ID".into()))
+    }
+
+    /// Whether the signed-in account is `address`, by its sign-in name or
+    /// its mail address, ignoring case. The account's address never leaves
+    /// this method.
+    pub async fn is_signed_in_as(&self, address: &str) -> ConnectorResult<bool> {
+        let token = self.token().await?;
+        let me = GraphRequest::get("me?$select=userPrincipalName,mail");
+        let answer = self
+            .graph
+            .send(&token, &me)
+            .await
+            .map_err(connector_error)?;
+        let wanted = address.trim();
+        Ok(["userPrincipalName", "mail"].iter().any(|field| {
+            answer[field]
+                .as_str()
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case(wanted))
+        }))
     }
 
     async fn token(&self) -> ConnectorResult<AccessToken> {
