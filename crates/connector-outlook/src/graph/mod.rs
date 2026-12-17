@@ -189,15 +189,22 @@ impl GraphClient {
             .get(RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .and_then(parse_retry_after);
+        let content_type = content_type(response.headers().get(CONTENT_TYPE));
         let bytes = response
             .bytes()
             .await
             .map_err(|error| GraphError::Network(error.without_url()))?;
-        let body = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes)
-                .map_err(|_| GraphError::BadAnswer("the answer is not JSON".into()))?
+        let body = match serde_json::from_slice(&bytes) {
+            _ if bytes.is_empty() => Value::Null,
+            Ok(body) => body,
+            // An error status is handled by its code, whatever the body is.
+            Err(_) if !status.is_success() => Value::Null,
+            Err(_) => {
+                return Err(GraphError::BadAnswer(format!(
+                    "status {}, content-type {content_type}, the answer is not JSON",
+                    status.as_u16()
+                )));
+            }
         };
         Ok(Answer {
             status,
@@ -248,6 +255,31 @@ pub fn segment(id: &str) -> String {
         }
     }
     out
+}
+
+/// The media type of an answer, for error messages: only the type itself,
+/// without parameters, and only if it looks like one. Never the body.
+fn content_type(value: Option<&reqwest::header::HeaderValue>) -> String {
+    let Some(value) = value else {
+        return "none".into();
+    };
+    let media = value
+        .to_str()
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let looks_right = !media.is_empty()
+        && media.len() <= 64
+        && media
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/+-._".contains(&b));
+    if looks_right {
+        media.to_ascii_lowercase()
+    } else {
+        "unknown".into()
+    }
 }
 
 /// Graph sends `Retry-After` in seconds.
