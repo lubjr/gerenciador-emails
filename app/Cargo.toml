@@ -1,0 +1,10 @@
+[package]
+name = "triador-app"
+description = "Tauri shell: commands, tray, startup and updater."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
