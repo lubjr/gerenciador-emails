@@ -16,7 +16,7 @@ pub enum GraphError {
         /// The last wait Graph asked for, when it said.
         retry_after: Option<Duration>,
     },
-    /// Still unavailable (503) when the retries ran out.
+    /// Still unavailable (503 or 504) when the retries ran out.
     Unavailable {
         /// Tries made, the first one included.
         attempts: u32,
@@ -49,7 +49,7 @@ impl fmt::Display for GraphError {
             Self::Unavailable { attempts } => {
                 write!(
                     f,
-                    "Graph was still unavailable (503) after {attempts} tries"
+                    "Graph was still unavailable (503 or 504) after {attempts} tries"
                 )
             }
             Self::NotFound => f.write_str("Graph did not find the item (404)"),

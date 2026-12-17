@@ -162,7 +162,7 @@ async fn unavailable_to_the_limit_gives_up_with_a_clear_error() {
     assert!(matches!(error, GraphError::Unavailable { attempts: 3 }));
     assert_eq!(
         error.to_string(),
-        "Graph was still unavailable (503) after 3 tries"
+        "Graph was still unavailable (503 or 504) after 3 tries"
     );
 }
 
@@ -341,4 +341,93 @@ async fn batch_item_still_throttled_at_the_limit_gives_up_alone() {
         results[1],
         Err(GraphError::Unavailable { attempts: 3 })
     ));
+}
+
+#[tokio::test]
+async fn gateway_timeout_is_retried_like_unavailable() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(504))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "a" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let answer = client(&server)
+        .send(&token(), &GraphRequest::get("me/messages/a"))
+        .await
+        .unwrap();
+
+    assert_eq!(answer, json!({ "id": "a" }));
+}
+
+/// Answers too late for a client that gives each try 200 ms.
+async fn too_slow(server: &MockServer, verb: &str, times: u64) {
+    Mock::given(method(verb))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(2)))
+        .expect(times)
+        .mount(server)
+        .await;
+}
+
+fn impatient(server: &MockServer) -> GraphClient {
+    client(server).with_timeout(Duration::from_millis(200))
+}
+
+#[tokio::test]
+async fn dropped_read_is_tried_again_up_to_the_limit() {
+    let server = MockServer::start().await;
+    too_slow(&server, "GET", 3).await;
+
+    let result = impatient(&server)
+        .send(&token(), &GraphRequest::get("me/messages"))
+        .await;
+
+    assert!(matches!(result, Err(GraphError::Network(error)) if error.is_timeout()));
+}
+
+#[tokio::test]
+async fn dropped_write_is_not_sent_again() {
+    let server = MockServer::start().await;
+    too_slow(&server, "POST", 1).await;
+    let request = GraphRequest::with_body(
+        Method::POST,
+        "me/messages/a/move",
+        json!({ "destinationId": "x" }),
+    );
+
+    let result = impatient(&server).send(&token(), &request).await;
+
+    assert!(matches!(result, Err(GraphError::Network(_))));
+}
+
+#[tokio::test]
+async fn dropped_batch_of_reads_is_tried_again() {
+    let server = MockServer::start().await;
+    too_slow(&server, "POST", 3).await;
+
+    let result = impatient(&server)
+        .send_batch(&token(), &[GraphRequest::get("me/messages/a")])
+        .await;
+
+    assert!(matches!(result, Err(GraphError::Network(_))));
+}
+
+#[test]
+fn only_reads_count_as_read_only() {
+    let read = GraphRequest::get("me/messages/a");
+    let write = GraphRequest::with_body(Method::POST, "me/mailFolders", json!({}));
+    let batch = |calls: Value| {
+        GraphRequest::with_body(Method::POST, "$batch", json!({ "requests": calls }))
+    };
+
+    assert!(read.is_read_only());
+    assert!(!write.is_read_only());
+    assert!(batch(json!([{ "method": "GET" }, { "method": "GET" }])).is_read_only());
+    assert!(!batch(json!([{ "method": "GET" }, { "method": "POST" }])).is_read_only());
 }
