@@ -38,6 +38,12 @@ updates:
         patterns:
           - "vite"
           - "vitest"
+    ignore:
+      # O svelte-check só aceita o TypeScript 7 a partir da 7.1. Até lá, a 7.0
+      # quebra o check do front-end. A faixa para na 7.1 para que ela chegue
+      # sozinha quando sair.
+      - dependency-name: "typescript"
+        versions: [">=7.0.0, <7.1.0"]
 
   - package-ecosystem: github-actions
     directory: /
