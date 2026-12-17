@@ -1,0 +1,139 @@
+<#
+.SYNOPSIS
+    Mede o app no Windows: tempo até a janela aparecer e memória com a
+    janela aberta e depois fechada (M1-13, metas da Arq 2).
+
+.DESCRIPTION
+    Abre o app, espera a janela principal, soma a memória do processo do app
+    e de todos os processos filhos (os do WebView2), fecha a janela como o
+    usuário faria e mede de novo. Com a janela fechada, o app tem de seguir
+    vivo, só com o ícone perto do relógio, e sem nenhum processo do WebView2.
+
+    A tabela sai na tela, no arquivo -Saida e, no GitHub Actions, no resumo
+    do job. As metas são indicativas: estourar uma meta não falha o script.
+    Falha só se a janela não aparecer, se o app fechar junto com a janela ou
+    se o WebView2 continuar rodando depois de fechar.
+
+.EXAMPLE
+    ./scripts/medir-app.ps1 -Exe target/release/triador-app.exe
+#>
+param(
+    [Parameter(Mandatory = $true)]
+    [string] $Exe,
+    [string] $Saida = "medidas-app.md",
+    [int] $Rodadas = 2,
+    [int] $Assentar = 5
+)
+
+$ErrorActionPreference = "Stop"
+$br = [System.Globalization.CultureInfo]::GetCultureInfo("pt-BR")
+
+# Metas da Arq 2.
+$MetaAbrirSegundos = 1.5
+$MetaFechadaMB = 40
+$MetaAbertaMB = 250
+
+function Get-Arvore([int] $Raiz) {
+    $todos = Get-CimInstance Win32_Process
+    $ids = @($Raiz)
+    $novos = @($Raiz)
+    while ($novos.Count -gt 0) {
+        $filhos = @($todos | Where-Object { $novos -contains $_.ParentProcessId } | ForEach-Object { [int] $_.ProcessId })
+        $novos = @($filhos | Where-Object { $ids -notcontains $_ })
+        $ids += $novos
+    }
+    $todos | Where-Object { $ids -contains [int] $_.ProcessId }
+}
+
+function Measure-Memoria([int] $Raiz) {
+    $arvore = @(Get-Arvore $Raiz)
+    [pscustomobject]@{
+        Conjunto  = ($arvore | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB
+        Privada   = ($arvore | Measure-Object -Property PrivatePageCount -Sum).Sum / 1MB
+        Processos = $arvore.Count
+        WebView   = @($arvore | Where-Object { $_.Name -like "msedgewebview2*" }).Count
+    }
+}
+
+function Format-Numero([double] $Valor, [string] $Unidade) {
+    "{0} {1}" -f $Valor.ToString("0.0", $br), $Unidade
+}
+
+function Format-Meta([double] $Valor, [double] $Meta) {
+    if ($Valor -le $Meta) { "dentro" } else { "acima" }
+}
+
+$exe = (Resolve-Path $Exe).Path
+$linhas = @()
+$falhas = @()
+
+for ($rodada = 1; $rodada -le $Rodadas; $rodada++) {
+    $relogio = [System.Diagnostics.Stopwatch]::StartNew()
+    $app = Start-Process -FilePath $exe -PassThru
+    try {
+        # Tempo até a janela principal existir e estar visível.
+        while ($app.MainWindowHandle -eq 0) {
+            if ($app.HasExited) { throw "o app fechou antes de mostrar a janela" }
+            if ($relogio.Elapsed.TotalSeconds -gt 30) { throw "a janela não apareceu em 30 s" }
+            Start-Sleep -Milliseconds 20
+            $app.Refresh()
+        }
+        $abrir = $relogio.Elapsed.TotalSeconds
+
+        Start-Sleep -Seconds $Assentar
+        $aberta = Measure-Memoria $app.Id
+
+        # Fecha como o usuário: o X da janela manda WM_CLOSE.
+        [void] $app.CloseMainWindow()
+        $limite = [System.Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 250
+            $fechada = Measure-Memoria $app.Id
+        } while ($fechada.WebView -gt 0 -and $limite.Elapsed.TotalSeconds -lt 15)
+        Start-Sleep -Seconds $Assentar
+        $app.Refresh()
+        if ($app.HasExited) {
+            $falhas += "rodada ${rodada}: o app fechou junto com a janela"
+            continue
+        }
+        $fechada = Measure-Memoria $app.Id
+        if ($fechada.WebView -gt 0) {
+            $falhas += "rodada ${rodada}: $($fechada.WebView) processo(s) do WebView2 seguem rodando com a janela fechada"
+        }
+
+        $linhas += "| $rodada | $($abrir.ToString('0.00', $br)) s ($(Format-Meta $abrir $MetaAbrirSegundos)) | " +
+            "$(Format-Numero $aberta.Conjunto 'MB') ($(Format-Meta $aberta.Conjunto $MetaAbertaMB)) | $(Format-Numero $aberta.Privada 'MB') | $($aberta.Processos) | " +
+            "$(Format-Numero $fechada.Conjunto 'MB') ($(Format-Meta $fechada.Conjunto $MetaFechadaMB)) | $(Format-Numero $fechada.Privada 'MB') | $($fechada.Processos) |"
+    }
+    finally {
+        if (-not $app.HasExited) {
+            # Encerra a árvore toda: o app e o que tiver sobrado do WebView2.
+            & taskkill /PID $app.Id /T /F | Out-Null
+        }
+        Start-Sleep -Seconds 2
+    }
+}
+
+$tabela = @(
+    ""
+    "### Medidas do app no Windows ($env:COMPUTERNAME)"
+    ""
+    "Metas da Arq 2: abrir em menos de $($MetaAbrirSegundos.ToString('0.0', $br)) s, menos de $MetaAbertaMB MB com a janela aberta e menos de $MetaFechadaMB MB com ela fechada. A memória soma o app e os processos do WebView2. A 1ª rodada é a partida a frio."
+    ""
+    "| Rodada | Abrir | Aberta: conjunto | Aberta: privada | Processos | Fechada: conjunto | Fechada: privada | Processos |"
+    "|---|---|---|---|---|---|---|---|"
+) + $linhas
+
+if ($falhas.Count -gt 0) {
+    $tabela += ""
+    $tabela += $falhas | ForEach-Object { "- Falha: $_" }
+}
+
+$texto = ($tabela -join "`n") + "`n"
+Write-Output $texto
+Set-Content -Path $Saida -Value $texto -Encoding utf8
+if ($env:GITHUB_STEP_SUMMARY) {
+    Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $texto -Encoding utf8
+}
+
+if ($falhas.Count -gt 0) { exit 1 }

@@ -51,6 +51,16 @@ O instalador sai em `target/release/bundle/nsis/`, com o nome `Triador_<versão>
 
 O ícone em `app/icons/` é provisório.
 
+Ao fechar a janela, o app destrói a janela e o WebView e continua só com o ícone perto do relógio. Clicar no ícone abre a janela de novo; "Sair" no menu do ícone encerra o app.
+
+Para medir o app no Windows (tempo até a janela e memória com ela aberta e fechada), depois do `tauri build`:
+
+```powershell
+./scripts/medir-app.ps1 -Exe target/release/triador-app.exe
+```
+
+O CI roda o mesmo script no job "Installer (Windows)" e deixa a tabela no artefato `medidas-app`.
+
 ## Estrutura
 
 - `crates/`: o núcleo em Rust (domínio, conectores, IA, banco, sincronização e avaliação).

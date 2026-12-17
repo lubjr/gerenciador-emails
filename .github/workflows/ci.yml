@@ -130,6 +130,17 @@ jobs:
           name: installer
           path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+      # Medida indicativa das metas da Arq 2 (M1-13): tempo até a janela e
+      # memória com a janela aberta e depois fechada, no próprio runner.
+      - name: Measure the app
+        shell: pwsh
+        run: ./scripts/medir-app.ps1 -Exe target/release/triador-app.exe -Saida medidas-app.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: medidas-app
+          path: medidas-app.md
+          if-no-files-found: warn
 
   proof-tool:
     name: Proof tool (Windows)

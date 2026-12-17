@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod logging;
+mod tray;
 
 use tauri::Manager;
 
@@ -19,8 +20,10 @@ fn main() {
             app.manage(guard);
             logging::install_panic_hook();
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "app started");
+            tray::install(app.handle())?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("failed to start the Tauri application");
+        .build(tauri::generate_context!())
+        .expect("failed to start the Tauri application")
+        .run(tray::on_run_event);
 }
