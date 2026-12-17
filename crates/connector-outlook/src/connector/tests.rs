@@ -11,20 +11,22 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 use super::*;
 use crate::graph::RetryPolicy;
 
+type MakeError = Box<dyn Fn() -> AuthError + Send + Sync>;
+
 /// Always the same token, or always the same failure.
-struct FixedToken(Result<(), fn() -> AuthError>);
+struct FixedToken(Option<MakeError>);
 
 impl TokenSource for FixedToken {
     async fn access_token(&self) -> Result<AccessToken, AuthError> {
-        match self.0 {
-            Ok(()) => Ok(AccessToken::new("test-token".into())),
-            Err(error) => Err(error()),
+        match &self.0 {
+            None => Ok(AccessToken::new("test-token".into())),
+            Some(error) => Err(error()),
         }
     }
 }
 
 fn connector(server: &MockServer) -> OutlookConnector<FixedToken> {
-    with_tokens(server, FixedToken(Ok(())))
+    with_tokens(server, FixedToken(None))
 }
 
 fn with_tokens(server: &MockServer, tokens: FixedToken) -> OutlookConnector<FixedToken> {
@@ -267,24 +269,44 @@ async fn graph_errors_are_told_in_connector_terms() {
     }
 }
 
-/// Whether a failed token turns into "sign in again".
-async fn needs_sign_in(server: &MockServer, error: fn() -> AuthError) -> bool {
-    let outcome = with_tokens(server, FixedToken(Err(error)))
+/// What a failed token turns into.
+async fn after_token_error(
+    server: &MockServer,
+    error: impl Fn() -> AuthError + Send + Sync + 'static,
+) -> ConnectorError {
+    with_tokens(server, FixedToken(Some(Box::new(error))))
         .ensure_folder("Triador")
-        .await;
-    match outcome.unwrap_err() {
-        ConnectorError::SignInNeeded => true,
-        ConnectorError::Offline => false,
-        other => panic!("unexpected {other:?}"),
-    }
+        .await
+        .unwrap_err()
+}
+
+fn refused(code: &'static str) -> impl Fn() -> AuthError + Send + Sync {
+    move || AuthError::TokenRefused(code.into())
 }
 
 #[tokio::test]
 async fn sign_in_problems_are_told_apart() {
     let server = MockServer::start().await;
-    assert!(needs_sign_in(&server, || AuthError::NotSignedIn).await);
-    assert!(needs_sign_in(&server, || AuthError::Token("invalid_grant".into())).await);
-    assert!(needs_sign_in(&server, || AuthError::Token("interaction_required".into())).await);
-    assert!(!needs_sign_in(&server, || AuthError::Token("request failed".into())).await);
+    let not_signed_in = after_token_error(&server, || AuthError::NotSignedIn).await;
+    assert_eq!(not_signed_in, ConnectorError::SignInNeeded);
+    for code in ["invalid_grant", "interaction_required"] {
+        let outcome = after_token_error(&server, refused(code)).await;
+        assert_eq!(outcome, ConnectorError::SignInNeeded, "{code}");
+    }
+    let offline =
+        after_token_error(&server, || AuthError::TokenUnreachable("timed out".into())).await;
+    assert_eq!(offline, ConnectorError::Offline);
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn setup_problem_is_not_retried_as_offline() {
+    let server = MockServer::start().await;
+    for code in ["invalid_client", "unauthorized_client", "invalid_scope"] {
+        let outcome = after_token_error(&server, refused(code)).await;
+        assert!(
+            matches!(&outcome, ConnectorError::Unexpected(what) if what.contains(code)),
+            "{code} gave {outcome:?}"
+        );
+    }
 }

@@ -292,7 +292,7 @@ async fn sign_in_without_a_refresh_token_is_an_error() {
     )
     .await;
 
-    assert!(matches!(result, Err(AuthError::Token(_))));
+    assert!(matches!(result, Err(AuthError::BadTokenAnswer(_))));
 }
 
 #[tokio::test]
@@ -318,4 +318,47 @@ fn sign_in_future_can_move_between_threads() {
         open_in_browser,
     );
     assert_send(&future);
+}
+
+fn vault_with_saved_token() -> RefreshTokenVault {
+    let vault = RefreshTokenVault::new(&store()).unwrap();
+    vault
+        .save(&RefreshToken::new("refresh-saved".into()))
+        .unwrap();
+    vault
+}
+
+#[tokio::test]
+async fn refused_token_keeps_the_server_code() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(TOKEN_PATH))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "error": "invalid_client",
+            "error_description": "invented description",
+        })))
+        .mount(&server)
+        .await;
+
+    let result = Session::resume(&config(&server), vault_with_saved_token()).await;
+
+    assert!(matches!(result, Err(AuthError::TokenRefused(code)) if code == "invalid_client"));
+}
+
+#[tokio::test]
+async fn token_endpoint_out_of_reach_is_told_apart() {
+    // A port that was free a moment ago and has nobody listening now.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let config = AuthConfig {
+        client_id: "test-client".into(),
+        authority: Url::parse(&format!("http://127.0.0.1:{port}/consumers/")).unwrap(),
+    };
+
+    let result = Session::resume(&config, vault_with_saved_token()).await;
+
+    assert!(matches!(result, Err(AuthError::TokenUnreachable(_))));
 }
