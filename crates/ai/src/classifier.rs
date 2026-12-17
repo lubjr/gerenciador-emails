@@ -1,0 +1,299 @@
+//! What a classifier receives and returns.
+
+use std::fmt;
+use std::future::Future;
+use std::time::Duration;
+
+use serde::Deserialize;
+use triador_core::sensitive::Sensitive;
+
+/// How many characters of the text go to the classifier, at most (Arq 7.4).
+pub const BODY_LIMIT: usize = 1500;
+
+/// The four categories the app shows (RF06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Category {
+    /// Importante.
+    Importante,
+    /// Vale uma olhada. Where everything doubtful goes (RN01).
+    ValeUmaOlhada,
+    /// Promoções e avisos.
+    PromocoesEAvisos,
+    /// Perigosos.
+    Perigosos,
+}
+
+impl Category {
+    /// Every category, in the order the app shows them.
+    pub const ALL: [Self; 4] = [
+        Self::Importante,
+        Self::ValeUmaOlhada,
+        Self::PromocoesEAvisos,
+        Self::Perigosos,
+    ];
+
+    /// The name used in the answer's JSON.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Importante => "importante",
+            Self::ValeUmaOlhada => "vale-uma-olhada",
+            Self::PromocoesEAvisos => "promocoes-e-avisos",
+            Self::Perigosos => "perigosos",
+        }
+    }
+}
+
+/// What kind of email it is, so onboarding choices can become rules about
+/// kinds (P7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EmailKind {
+    /// Payments, bills, invoices, bank slips.
+    Dinheiro,
+    /// Access codes, account alerts, domains.
+    ContaESeguranca,
+    /// Signed or sent documents.
+    Documentos,
+    /// The person's own projects.
+    MeusProjetos,
+    /// Something about the person, such as profile views.
+    InteressePessoal,
+    /// Offers and discounts.
+    Promocao,
+    /// Newsletters and generic notices.
+    Newsletter,
+    /// Job alerts and job market content.
+    Vagas,
+    /// Social network notifications.
+    RedeSocial,
+    /// Product news and event invites.
+    NovidadesDeProduto,
+    /// A scam or phishing attempt.
+    Golpe,
+    /// Anything else.
+    Outro,
+}
+
+impl EmailKind {
+    /// Every kind.
+    pub const ALL: [Self; 12] = [
+        Self::Dinheiro,
+        Self::ContaESeguranca,
+        Self::Documentos,
+        Self::MeusProjetos,
+        Self::InteressePessoal,
+        Self::Promocao,
+        Self::Newsletter,
+        Self::Vagas,
+        Self::RedeSocial,
+        Self::NovidadesDeProduto,
+        Self::Golpe,
+        Self::Outro,
+    ];
+
+    /// The name used in the answer's JSON.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Dinheiro => "dinheiro",
+            Self::ContaESeguranca => "conta-e-seguranca",
+            Self::Documentos => "documentos",
+            Self::MeusProjetos => "meus-projetos",
+            Self::InteressePessoal => "interesse-pessoal",
+            Self::Promocao => "promocao",
+            Self::Newsletter => "newsletter",
+            Self::Vagas => "vagas",
+            Self::RedeSocial => "rede-social",
+            Self::NovidadesDeProduto => "novidades-de-produto",
+            Self::Golpe => "golpe",
+            Self::Outro => "outro",
+        }
+    }
+}
+
+/// What goes to the classifier for one email: sender, subject, the start
+/// of the text and the signals of the earlier layers (Arq 6.1, layer 6).
+///
+/// Every piece of mail text is [`Sensitive`], so it never reaches a log.
+#[derive(Debug, Clone)]
+pub struct Input {
+    sender: Sensitive<String>,
+    subject: Sensitive<String>,
+    body: Sensitive<String>,
+    signals: Vec<String>,
+}
+
+impl Input {
+    /// An input with the body cut to [`BODY_LIMIT`] characters.
+    pub fn new(sender: impl Into<String>, subject: impl Into<String>, body: &str) -> Self {
+        let body = match body.char_indices().nth(BODY_LIMIT) {
+            Some((end, _)) => &body[..end],
+            None => body,
+        };
+        Self {
+            sender: Sensitive::new(sender.into()),
+            subject: Sensitive::new(subject.into()),
+            body: Sensitive::new(body.to_owned()),
+            signals: Vec::new(),
+        }
+    }
+
+    /// Adds the signals computed by the earlier layers. Each one is a short
+    /// description written by the app, such as "tem link de descadastro",
+    /// never text taken from the email.
+    #[must_use]
+    pub fn with_signals(mut self, signals: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.signals.extend(signals.into_iter().map(Into::into));
+        self
+    }
+
+    /// The sender.
+    pub const fn sender(&self) -> &Sensitive<String> {
+        &self.sender
+    }
+
+    /// The subject.
+    pub const fn subject(&self) -> &Sensitive<String> {
+        &self.subject
+    }
+
+    /// The start of the text, at most [`BODY_LIMIT`] characters.
+    pub const fn body(&self) -> &Sensitive<String> {
+        &self.body
+    }
+
+    /// The signals of the earlier layers.
+    pub fn signals(&self) -> &[String] {
+        &self.signals
+    }
+}
+
+/// What the classifier decided about one email.
+#[derive(Clone, PartialEq)]
+pub struct Classification {
+    /// The category.
+    pub category: Category,
+    /// How sure the classifier is, from 0 to 1.
+    pub confidence: f64,
+    /// A short reason in Portuguese, shown to the person (RF11).
+    pub reason: String,
+    /// The kind of email (P7).
+    pub kind: EmailKind,
+    /// True when the answer could not be used and the email went to
+    /// "Vale uma olhada" by RN01.
+    pub fallback: bool,
+}
+
+impl Classification {
+    /// The classification used when the answer can't be trusted: never hide
+    /// the email (RN01).
+    pub fn look_later() -> Self {
+        Self {
+            category: Category::ValeUmaOlhada,
+            confidence: 0.0,
+            reason: "A IA não deu uma resposta clara, então o e-mail fica à vista.".to_owned(),
+            kind: EmailKind::Outro,
+            fallback: true,
+        }
+    }
+}
+
+/// The reason may quote the email, so it is kept out of `Debug`.
+impl fmt::Debug for Classification {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Classification")
+            .field("category", &self.category)
+            .field("confidence", &self.confidence)
+            .field("reason", &Sensitive::new(&self.reason))
+            .field("kind", &self.kind)
+            .field("fallback", &self.fallback)
+            .finish()
+    }
+}
+
+/// Why the classifier could not answer. The email stays where it is and is
+/// classified again later.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ClassifyError {
+    /// The provider's quota ran out for now (429).
+    QuotaExceeded {
+        /// How long the provider asked to wait, when it said.
+        retry_after: Option<Duration>,
+    },
+    /// The credential was refused (401 or 403).
+    CredentialRefused,
+    /// The provider could not be reached or was unavailable (5xx).
+    Unavailable,
+    /// Any other error status from the provider.
+    Status(u16),
+    /// The request could not be built.
+    Unexpected(String),
+}
+
+impl fmt::Display for ClassifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::QuotaExceeded { .. } => f.write_str("the AI quota ran out for now"),
+            Self::CredentialRefused => f.write_str("the AI provider refused the credential"),
+            Self::Unavailable => f.write_str("the AI provider could not be reached"),
+            Self::Status(status) => write!(f, "the AI provider answered {status}"),
+            Self::Unexpected(why) => write!(f, "the AI call failed: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for ClassifyError {}
+
+/// Classifies one email. Implemented by the Gemini provider and by the fake
+/// one used in tests and in CI.
+pub trait Classifier {
+    /// Classifies the email. An answer that can't be used becomes
+    /// [`Classification::look_later`], never an error.
+    fn classify(
+        &self,
+        input: &Input,
+    ) -> impl Future<Output = Result<Classification, ClassifyError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_body_is_cut_at_fifteen_hundred_characters() {
+        let long = "ção".repeat(BODY_LIMIT);
+        let input = Input::new("a", "b", &long);
+        assert_eq!(input.body().expose().chars().count(), BODY_LIMIT);
+        let short = Input::new("a", "b", "curto");
+        assert_eq!(short.body().expose(), "curto");
+    }
+
+    #[test]
+    fn debug_never_shows_the_email() {
+        let input = Input::new(
+            "remetente-inventado",
+            "assunto-inventado",
+            "texto-inventado",
+        );
+        let shown = format!("{input:?}");
+        for text in [
+            "remetente-inventado",
+            "assunto-inventado",
+            "texto-inventado",
+        ] {
+            assert!(!shown.contains(text), "{shown}");
+        }
+        let mut classification = Classification::look_later();
+        classification.reason = "motivo-inventado".into();
+        assert!(!format!("{classification:?}").contains("motivo-inventado"));
+    }
+
+    #[test]
+    fn doubt_never_hides_an_email() {
+        let fallback = Classification::look_later();
+        assert_eq!(fallback.category, Category::ValeUmaOlhada);
+        assert!(fallback.fallback);
+        assert!(!fallback.reason.to_lowercase().contains("incerteza"));
+    }
+}

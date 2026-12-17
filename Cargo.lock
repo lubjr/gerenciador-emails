@@ -3970,6 +3970,11 @@ dependencies = [
 [[package]]
 name = "triador-ai"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "tokio",
+ "triador-core",
+]
 
 [[package]]
 name = "triador-app"
