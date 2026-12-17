@@ -16,6 +16,7 @@ As referências como "Arq 5.1" apontam para o Documento de Arquitetura v0.5, e a
 - Escopos: o nome da crate ou área: `core`, `connector-api`, `connector-outlook`, `ai`, `store`, `sync`, `eval`, `app`, `ui`, `ci`, `docs`.
 - Descrição: imperativo, minúsculo, sem ponto final, até 72 caracteres, dizendo o que muda. Ex.: `feat(connector-outlook): send immutable id header on every request`.
 - Proibido no assunto: qualquer número, inclusive o ID do card, o número do PR ou de issue e números de versão, e nomes genéricos (update, fix, wip, ajustes, changes, final). O card é ligado pela descrição do PR, nunca pelo commit. Atualização de dependência diz o que muda sem número: `build(app): update tauri to latest stable`.
+- Exceção: os PRs do Dependabot mantêm a versão no título e no commit, porque o Dependabot não deixa tirar. Todo o resto continua sem número.
 - Corpo (quando a mudança não é óbvia): o porquê, em frases. Mudança que quebra compatibilidade leva `!` e o rodapé `BREAKING CHANGE:`.
 - Um commit, uma ideia. Nada de commit misturando formatação com lógica.
 
@@ -90,7 +91,7 @@ Vale para todo card:
 - Critério de aceite do card cumprido e mostrado no PR (saída de comando, print ou relatório).
 - CI verde em Linux e Windows.
 - Testes novos para toda regra ou correção; nenhum teste desligado.
-- Cada commit e o título do PR no padrão Conventional Commits, sem nenhum número no título (nem ID de card, nem número de PR) e sem nome genérico; commits de ajuste já juntados antes do merge.
+- Cada commit e o título do PR no padrão Conventional Commits, sem nenhum número no título (nem ID de card, nem número de PR) e sem nome genérico; commits de ajuste já juntados antes do merge. Só os PRs do Dependabot podem ter a versão no título e no commit.
 - Issue do card criada e PR em rascunho ligado a ela desde o primeiro push, com `Closes #<issue>` no corpo; o PR só sai de rascunho quando fica pronto para revisão.
 - Sem segredo e sem dado do cliente no repositório, em issue, PR ou log (nem e-mail real, nem print); dados locais só em `local-data/`.
 - Dependências novas justificadas e na versão estável mais recente.
