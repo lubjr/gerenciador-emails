@@ -47,6 +47,21 @@ impl GraphRequest {
         }
     }
 
+    /// Whether the call only reads, so a dropped one is safe to send again:
+    /// a `GET`, or a `$batch` made only of `GET`s.
+    pub fn is_read_only(&self) -> bool {
+        if self.method == Method::GET {
+            return true;
+        }
+        self.method == Method::POST
+            && self.path == "$batch"
+            && self.body.as_ref().is_some_and(|body| {
+                body["requests"]
+                    .as_array()
+                    .is_some_and(|calls| calls.iter().all(|call| call["method"] == "GET"))
+            })
+    }
+
     /// A call with a JSON body, such as a `POST` or a `PATCH`.
     pub fn with_body(method: Method, path: impl Into<String>, body: Value) -> Self {
         Self {
@@ -75,16 +90,19 @@ impl GraphClient {
     /// A client for another address, such as a fake server in tests. The
     /// address must end with `/`.
     pub fn with_base(base: Url) -> Self {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(30))
-            .timeout(Duration::from_secs(120))
-            .build()
-            .expect("a client with no custom TLS settings always builds");
         Self {
-            http,
+            http: http_client(Duration::from_secs(120)),
             base,
             retry: RetryPolicy::default(),
         }
+    }
+
+    /// Replaces how long one try may take before it counts as a dropped
+    /// connection.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.http = http_client(timeout);
+        self
     }
 
     /// Replaces the retry rules.
@@ -94,8 +112,12 @@ impl GraphClient {
         self
     }
 
-    /// Sends one call, retrying 429 and 503 as the retry rules allow, and
-    /// gives back the JSON answer (`null` when the answer has no body).
+    /// Sends one call, retrying 429, 503 and 504 as the retry rules allow,
+    /// and gives back the JSON answer (`null` when the answer has no body).
+    ///
+    /// A read that times out or cannot connect is retried by the same rules.
+    /// A write is not: it may have reached Graph, so it goes back to the
+    /// caller, whose operation queue checks before repeating it (Arq 5.4).
     pub async fn send(
         &self,
         token: &AccessToken,
@@ -103,7 +125,25 @@ impl GraphClient {
     ) -> Result<Value, GraphError> {
         let mut attempt = 1;
         loop {
-            let answer = self.call(token, request).await?;
+            let answer = match self.call(token, request).await {
+                Ok(answer) => answer,
+                Err(GraphError::Network(error))
+                    if request.is_read_only() && (error.is_timeout() || error.is_connect()) =>
+                {
+                    let Some(wait) = self.retry.wait(attempt, None) else {
+                        return Err(GraphError::Network(error));
+                    };
+                    tracing::warn!(
+                        attempt,
+                        wait_ms = wait.as_millis(),
+                        "graph read dropped, trying again"
+                    );
+                    tokio::time::sleep(wait).await;
+                    attempt += 1;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             if !answer.must_wait() {
                 return answer.into_result();
             }
@@ -188,6 +228,14 @@ impl GraphClient {
     }
 }
 
+fn http_client(timeout: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(timeout.min(Duration::from_secs(30)))
+        .timeout(timeout)
+        .build()
+        .expect("a client with no custom TLS settings always builds")
+}
+
 /// Escapes an ID for use as one segment of a path. Graph IDs can hold `/`,
 /// `+` and `=`.
 pub fn segment(id: &str) -> String {
@@ -219,7 +267,9 @@ impl Answer {
     fn must_wait(&self) -> bool {
         matches!(
             self.status,
-            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+            StatusCode::TOO_MANY_REQUESTS
+                | StatusCode::SERVICE_UNAVAILABLE
+                | StatusCode::GATEWAY_TIMEOUT
         )
     }
 
