@@ -175,25 +175,30 @@ pub struct Classification {
     pub category: Category,
     /// How sure the classifier is, from 0 to 1.
     pub confidence: f64,
-    /// A short reason in Portuguese, shown to the person (RF11).
+    /// A short reason in Portuguese, shown to the person (RF11). It may
+    /// quote text the sender controls, so it is shown as plain text, never
+    /// as HTML.
     pub reason: String,
     /// The kind of email (P7).
     pub kind: EmailKind,
-    /// True when the answer could not be used and the email went to
+    /// Set when the answer could not be used and the email went to
     /// "Vale uma olhada" by RN01.
-    pub fallback: bool,
+    pub fallback: Option<Fallback>,
+    /// The tokens the call used, for the cost (RF31).
+    pub usage: TokenUsage,
 }
 
 impl Classification {
     /// The classification used when the answer can't be trusted: never hide
     /// the email (RN01).
-    pub fn look_later() -> Self {
+    pub fn look_later(why: Fallback) -> Self {
         Self {
             category: Category::ValeUmaOlhada,
             confidence: 0.0,
             reason: "A IA não deu uma resposta clara, então o e-mail fica à vista.".to_owned(),
             kind: EmailKind::Outro,
-            fallback: true,
+            fallback: Some(why),
+            usage: TokenUsage::default(),
         }
     }
 }
@@ -207,8 +212,31 @@ impl fmt::Debug for Classification {
             .field("reason", &Sensitive::new(&self.reason))
             .field("kind", &self.kind)
             .field("fallback", &self.fallback)
+            .field("usage", &self.usage)
             .finish()
     }
+}
+
+/// Why an answer went to "Vale uma olhada" instead of being used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fallback {
+    /// The provider's safety filters blocked the email or the answer. A
+    /// scam may be blocked like this instead of being called dangerous.
+    Blocked,
+    /// The answer was cut off, broke the schema or could not be read.
+    Unusable,
+}
+
+/// Tokens used by one call. Output and thinking tokens are both billed at
+/// the output price.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenUsage {
+    /// Tokens sent: instructions, schema and the email.
+    pub input: u64,
+    /// Tokens of the answer.
+    pub output: u64,
+    /// Tokens the model spent thinking.
+    pub thinking: u64,
 }
 
 /// Why the classifier could not answer. The email stays where it is and is
@@ -225,7 +253,9 @@ pub enum ClassifyError {
     CredentialRefused,
     /// The provider could not be reached or was unavailable (5xx).
     Unavailable,
-    /// Any other error status from the provider.
+    /// Any other error status from the provider. A 400 or 404 means the
+    /// settings are wrong, for example a model the region does not offer:
+    /// asking again will not help.
     Status(u16),
     /// The request could not be built.
     Unexpected(String),
@@ -240,6 +270,14 @@ impl fmt::Display for ClassifyError {
             Self::Status(status) => write!(f, "the AI provider answered {status}"),
             Self::Unexpected(why) => write!(f, "the AI call failed: {why}"),
         }
+    }
+}
+
+impl ClassifyError {
+    /// Whether the error comes from wrong settings (400 or 404), so the
+    /// email should not be sent again until the settings change.
+    pub const fn is_configuration(&self) -> bool {
+        matches!(self, Self::Status(400 | 404))
     }
 }
 
@@ -284,16 +322,27 @@ mod tests {
         ] {
             assert!(!shown.contains(text), "{shown}");
         }
-        let mut classification = Classification::look_later();
+        let mut classification = Classification::look_later(Fallback::Unusable);
         classification.reason = "motivo-inventado".into();
         assert!(!format!("{classification:?}").contains("motivo-inventado"));
     }
 
     #[test]
     fn doubt_never_hides_an_email() {
-        let fallback = Classification::look_later();
-        assert_eq!(fallback.category, Category::ValeUmaOlhada);
-        assert!(fallback.fallback);
-        assert!(!fallback.reason.to_lowercase().contains("incerteza"));
+        for why in [Fallback::Blocked, Fallback::Unusable] {
+            let fallback = Classification::look_later(why);
+            assert_eq!(fallback.category, Category::ValeUmaOlhada);
+            assert_eq!(fallback.fallback, Some(why));
+            assert!(!fallback.reason.to_lowercase().contains("incerteza"));
+        }
+    }
+
+    #[test]
+    fn only_wrong_settings_are_configuration_errors() {
+        assert!(ClassifyError::Status(400).is_configuration());
+        assert!(ClassifyError::Status(404).is_configuration());
+        assert!(!ClassifyError::Status(409).is_configuration());
+        assert!(!ClassifyError::Unavailable.is_configuration());
+        assert!(!ClassifyError::QuotaExceeded { retry_after: None }.is_configuration());
     }
 }

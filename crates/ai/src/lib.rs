@@ -11,5 +11,6 @@ pub mod fake;
 pub mod gemini;
 
 pub use classifier::{
-    BODY_LIMIT, Category, Classification, Classifier, ClassifyError, EmailKind, Input,
+    BODY_LIMIT, Category, Classification, Classifier, ClassifyError, EmailKind, Fallback, Input,
+    TokenUsage,
 };

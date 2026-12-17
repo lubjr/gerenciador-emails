@@ -76,7 +76,8 @@ mod tests {
             confidence: 0.95,
             reason: "Promoção de loja".into(),
             kind: EmailKind::Promocao,
-            fallback: false,
+            fallback: None,
+            usage: crate::classifier::TokenUsage::default(),
         }
     }
 

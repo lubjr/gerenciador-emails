@@ -87,7 +87,15 @@ async fn a_valid_answer_is_read() {
     assert!((classification.confidence - 0.93).abs() < f64::EPSILON);
     assert_eq!(classification.reason, REASON);
     assert_eq!(classification.kind, EmailKind::Dinheiro);
-    assert!(!classification.fallback);
+    assert_eq!(classification.fallback, None);
+    assert_eq!(
+        classification.usage,
+        TokenUsage {
+            input: 700,
+            output: 40,
+            thinking: 0,
+        }
+    );
 }
 
 #[tokio::test]
@@ -158,8 +166,9 @@ async fn the_federated_token_goes_as_bearer() {
 #[tokio::test]
 async fn invalid_json_goes_to_take_a_look() {
     let classification = classify_with(vertex("{ categoria: importante", "STOP")).await;
-    assert_eq!(classification, Classification::look_later());
+    assert_eq!(classification.fallback, Some(Fallback::Unusable));
     assert_eq!(classification.category, Category::ValeUmaOlhada);
+    assert_eq!(classification.usage.input, 700, "the tokens still count");
 }
 
 #[tokio::test]
@@ -175,20 +184,59 @@ async fn answers_that_break_the_schema_go_to_take_a_look() {
     });
     for answer in [unknown_category, out_of_range, empty_reason] {
         let classification = classify_with(vertex(&answer.to_string(), "STOP")).await;
-        assert_eq!(classification, Classification::look_later(), "{answer}");
+        assert_eq!(
+            classification.fallback,
+            Some(Fallback::Unusable),
+            "{answer}"
+        );
+        assert_eq!(classification.category, Category::ValeUmaOlhada);
     }
 }
 
 #[tokio::test]
 async fn a_blocked_or_cut_answer_goes_to_take_a_look() {
-    let blocked = json!({ "promptFeedback": { "blockReason": "SAFETY" } });
-    assert!(classify_with(blocked).await.fallback);
+    let blocked_email = json!({ "promptFeedback": { "blockReason": "SAFETY" } });
+    let blocked_answer = json!({
+        "candidates": [{ "finishReason": "SAFETY" }],
+        "usageMetadata": { "promptTokenCount": 650 },
+    });
+    for (body, why) in [
+        (blocked_email, Fallback::Blocked),
+        (blocked_answer, Fallback::Blocked),
+        (
+            vertex(&valid_answer(), "PROHIBITED_CONTENT"),
+            Fallback::Blocked,
+        ),
+        (vertex(&valid_answer(), "MAX_TOKENS"), Fallback::Unusable),
+        (json!({ "unexpected": true }), Fallback::Unusable),
+    ] {
+        let classification = classify_with(body.clone()).await;
+        assert_eq!(classification.fallback, Some(why), "{body}");
+        assert_eq!(classification.category, Category::ValeUmaOlhada, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn safety_filters_are_relaxed_only_when_asked() {
+    let server = answering(vertex(&valid_answer(), "STOP")).await;
+    let default = classifier(&server, api_key()).await;
+    default.classify(&input()).await.unwrap();
+    let relaxed = classifier(&server, api_key())
+        .await
+        .with_safety(SafetyFilters::OnlyHigh);
+    relaxed.classify(&input()).await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let first: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert!(first.get("safetySettings").is_none());
+    let second: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    let settings = second["safetySettings"].as_array().unwrap();
+    assert_eq!(settings.len(), 4);
     assert!(
-        classify_with(vertex(&valid_answer(), "MAX_TOKENS"))
-            .await
-            .fallback
+        settings
+            .iter()
+            .all(|setting| setting["threshold"] == "BLOCK_ONLY_HIGH")
     );
-    assert!(classify_with(json!({ "unexpected": true })).await.fallback);
 }
 
 #[tokio::test]
@@ -202,7 +250,7 @@ async fn thinking_parts_are_left_out() {
             "finishReason": "STOP",
         }],
     });
-    assert!(!classify_with(body).await.fallback);
+    assert_eq!(classify_with(body).await.fallback, None);
 }
 
 #[tokio::test]
