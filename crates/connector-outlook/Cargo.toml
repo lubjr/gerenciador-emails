@@ -35,6 +35,10 @@ tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
 wiremock = "0.6.5"
 
+# The owner's proof tool (M1-07): the only binary built with deleting for
+# good turned on. Its tests run with the feature too.
 [[example]]
-name = "prove_permanent_delete"
+name = "prova"
+path = "examples/prova/main.rs"
 required-features = ["permanent-delete"]
+test = true
