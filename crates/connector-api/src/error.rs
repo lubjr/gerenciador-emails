@@ -25,6 +25,9 @@ pub enum ConnectorError {
     /// The delta cursor expired. Read the folder again from the start,
     /// passing no cursor.
     CursorExpired,
+    /// Deleting for good is off in this build: it was made without the
+    /// `permanent-delete` feature, as every alpha build is.
+    DeleteDisabled,
     /// The provider answered something the connector does not handle. The
     /// text says what, without any message content.
     Unexpected(String),
@@ -49,6 +52,7 @@ impl fmt::Display for ConnectorError {
             Self::CursorExpired => {
                 f.write_str("the change cursor expired: the folder has to be read again")
             }
+            Self::DeleteDisabled => f.write_str("deleting for good is turned off in this version"),
             Self::Unexpected(what) => write!(f, "unexpected answer from the mail provider: {what}"),
         }
     }
@@ -80,6 +84,7 @@ mod tests {
             ConnectorError::Offline,
             ConnectorError::SignInNeeded,
             ConnectorError::CursorExpired,
+            ConnectorError::DeleteDisabled,
             ConnectorError::Unexpected("status 400".into()),
         ];
 
