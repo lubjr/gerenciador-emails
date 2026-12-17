@@ -1,0 +1,72 @@
+# Regras do `cargo deny check`, que roda no CI em todo PR.
+# Documentação: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+# Vulnerabilidades conhecidas (RustSec) sempre barram o PR.
+# Crates sem manutenção e versões retiradas também.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licenças permissivas e afins. Qualquer outra barra o PR.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# ISC e BSD-2-Clause ficam liberadas mesmo sem uso hoje, sem aviso.
+unused-allowed-license = "allow"
+
+# MPL-2.0 é copyleft fraco, por arquivo: o binário pode ser fechado, desde que
+# os arquivos dessas crates sigam abertos. Liberada só para as crates que o
+# Tauri e o dirs trazem hoje; uma crate nova com MPL-2.0 barra o PR.
+[[licenses.exceptions]]
+crate = "cssparser"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "cssparser-macros"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "dtoa-short"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "selectors"
+allow = ["MPL-2.0"]
+
+[licenses.private]
+# As crates do workspace têm `publish = false` e não declaram licença.
+ignore = true
+
+[bans]
+# Crate em duas versões só gera aviso: o Tauri traz várias e não depende de nós.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Só o crates.io; nada de git ou de outro registro.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
