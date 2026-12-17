@@ -4,9 +4,9 @@
     janela aberta e depois fechada (M1-13, metas da Arq 2).
 
 .DESCRIPTION
-    Abre o app, espera a janela principal, soma a memória do processo do app
-    e de todos os processos filhos (os do WebView2), fecha a janela como o
-    usuário faria e mede de novo. Com a janela fechada, o app tem de seguir
+    Abre o app, espera a janela principal, mede a memória privada em uso do
+    processo do app e a soma com todos os processos filhos (os do WebView2),
+    fecha a janela como o usuário faria e mede de novo. Com a janela fechada, o app tem de seguir
     vivo, só com o ícone perto do relógio, e sem nenhum processo do WebView2.
 
     A tabela sai na tela, no arquivo -Saida e, no GitHub Actions, no resumo
@@ -45,11 +45,20 @@ function Get-Arvore([int] $Raiz) {
     $todos | Where-Object { $ids -contains [int] $_.ProcessId }
 }
 
+# Memória privada em uso (private working set): a coluna "Memória" do
+# Gerenciador de Tarefas. É a medida da meta (decisão do tech lead).
+function Get-PrivadaEmUso([int[]] $Ids) {
+    $contadores = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process |
+        Where-Object { $Ids -contains [int] $_.IDProcess }
+    [double] (($contadores | Measure-Object -Property WorkingSetPrivate -Sum).Sum) / 1MB
+}
+
 function Measure-Memoria([int] $Raiz) {
     $arvore = @(Get-Arvore $Raiz)
+    $ids = @($arvore | ForEach-Object { [int] $_.ProcessId })
     [pscustomobject]@{
-        Conjunto  = ($arvore | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB
-        Privada   = ($arvore | Measure-Object -Property PrivatePageCount -Sum).Sum / 1MB
+        App       = Get-PrivadaEmUso @($Raiz)
+        Total     = Get-PrivadaEmUso $ids
         Processos = $arvore.Count
         WebView   = @($arvore | Where-Object { $_.Name -like "msedgewebview2*" }).Count
     }
@@ -110,8 +119,8 @@ for ($rodada = 1; $rodada -le $Rodadas; $rodada++) {
         }
 
         $linhas += "| $rodada | $($abrir.ToString('0.00', $br)) s ($(Format-Meta $abrir $MetaAbrirSegundos)) | " +
-            "$(Format-Numero $aberta.Conjunto 'MB') ($(Format-Meta $aberta.Conjunto $MetaAbertaMB)) | $(Format-Numero $aberta.Privada 'MB') | $($aberta.Processos) | " +
-            "$(Format-Numero $fechada.Conjunto 'MB') ($(Format-Meta $fechada.Conjunto $MetaFechadaMB)) | $(Format-Numero $fechada.Privada 'MB') | $($fechada.Processos) |"
+            "$(Format-Numero $aberta.App 'MB') | $(Format-Numero $aberta.Total 'MB') ($(Format-Meta $aberta.Total $MetaAbertaMB)) | $($aberta.Processos) | " +
+            "$(Format-Numero $fechada.App 'MB') | $(Format-Numero $fechada.Total 'MB') ($(Format-Meta $fechada.Total $MetaFechadaMB)) | $($fechada.Processos) |"
     }
     finally {
         if (-not $app.HasExited) {
@@ -126,9 +135,9 @@ $tabela = @(
     ""
     "### Medidas do app no Windows ($env:COMPUTERNAME)"
     ""
-    "Metas da Arq 2: abrir em menos de $($MetaAbrirSegundos.ToString('0.0', $br)) s, menos de $MetaAbertaMB MB com a janela aberta e menos de $MetaFechadaMB MB com ela fechada. A memória soma o app e os processos do WebView2: o conjunto de trabalho conta várias vezes as páginas que os processos dividem, a privada não. Abrir é o tempo até a janela aparecer, antes do conteúdo. A 1ª rodada é a partida a frio."
+    "Metas da Arq 2: abrir em menos de $($MetaAbrirSegundos.ToString('0.0', $br)) s, menos de $MetaAbertaMB MB com a janela aberta e menos de $MetaFechadaMB MB com ela fechada. A memória é a privada em uso (a coluna Memória do Gerenciador de Tarefas): só do processo do app e o total com os processos do WebView2, que é o que a meta mede. Abrir é o tempo até a janela aparecer, antes do conteúdo. A 1ª rodada é a partida a frio."
     ""
-    "| Rodada | Abrir | Aberta: conjunto | Aberta: privada | Processos | Fechada: conjunto | Fechada: privada | Processos |"
+    "| Rodada | Abrir | Aberta: app | Aberta: total | Processos | Fechada: app | Fechada: total | Processos |"
     "|---|---|---|---|---|---|---|---|"
 ) + $linhas
 
