@@ -265,3 +265,57 @@ async fn failed_step_is_reported_as_an_error() {
     assert_eq!(code, 1);
     assert!(text.contains("- delta: erro"), "{text}");
 }
+
+#[tokio::test]
+async fn a_failed_delete_says_the_draft_was_left() {
+    let fake = Fake::start().await.signed_in();
+    fake.account(TEST_ACCOUNT).await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/me/messages/draft-1/permanentDelete"))
+        .respond_with(ResponseTemplate::new(411).set_body_raw("<html>invented</html>", "text/html"))
+        .with_priority(1)
+        .mount(&fake.server)
+        .await;
+    let draft: &'static FakeDraft = Box::leak(Box::default());
+    Mock::given(path_regex("^/v1.0/me/messages"))
+        .respond_with(draft)
+        .mount(&fake.server)
+        .await;
+
+    let (code, text) = fake
+        .run(&format!("apagar-rascunho --conta {TEST_ACCOUNT}"))
+        .await;
+
+    assert_ne!(code, 0, "{text}");
+    assert!(text.contains("- apagar-rascunho: erro"), "{text}");
+    assert!(text.contains("parou ao apagar"), "{text}");
+    assert!(
+        text.contains("\"Triador: test draft\" ficou em Rascunhos"),
+        "{text}"
+    );
+    assert!(text.contains("411"), "{text}");
+    assert!(!text.contains("invented"), "{text}");
+}
+
+#[tokio::test]
+async fn a_failed_draft_says_nothing_was_left() {
+    let fake = Fake::start().await.signed_in();
+    fake.account(TEST_ACCOUNT).await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/me/messages"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "error": { "code": "ErrorAccessDenied" },
+        })))
+        .mount(&fake.server)
+        .await;
+
+    let (code, text) = fake
+        .run(&format!("apagar-rascunho --conta {TEST_ACCOUNT}"))
+        .await;
+
+    assert_ne!(code, 0, "{text}");
+    assert!(
+        text.contains("parou ao criar o rascunho de teste, nenhum rascunho sobrou"),
+        "{text}"
+    );
+}

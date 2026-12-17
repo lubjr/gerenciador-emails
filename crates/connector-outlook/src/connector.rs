@@ -197,22 +197,30 @@ impl<T: TokenSource> OutlookConnector<T> {
 
     /// Proves that deleting for good works, on a draft made for the proof:
     /// creates the draft, deletes it for good and checks it is gone. It never
-    /// touches any other message (RF30, Arq 14 P4).
+    /// touches any other message (RF30, Arq 14 P4). On failure it says which
+    /// step stopped, so the owner knows whether the draft was left behind.
     #[cfg(feature = "permanent-delete")]
-    pub async fn prove_permanent_delete(&self) -> ConnectorResult<()> {
-        let draft = self.create_test_draft().await?;
-        self.delete_permanently(&draft).await?;
-        let token = self.token().await?;
+    pub async fn prove_permanent_delete(&self) -> Result<(), DeleteProofError> {
+        let failed = |stage| move |error| DeleteProofError { stage, error };
+        let draft = self
+            .create_test_draft()
+            .await
+            .map_err(failed(DeleteProofStage::Create))?;
+        self.delete_permanently(&draft)
+            .await
+            .map_err(failed(DeleteProofStage::Delete))?;
+        let check = failed(DeleteProofStage::Check);
+        let token = self.token().await.map_err(check)?;
         let look = GraphRequest::get(format!(
             "me/messages/{}?$select=id",
             segment(draft.as_str())
         ));
         match self.graph.send(&token, &look).await {
             Err(GraphError::NotFound) => Ok(()),
-            Ok(_) => Err(ConnectorError::Unexpected(
+            Ok(_) => Err(check(ConnectorError::Unexpected(
                 "the draft is still there".into(),
-            )),
-            Err(error) => Err(connector_error(error)),
+            ))),
+            Err(error) => Err(check(connector_error(error))),
         }
     }
 
@@ -225,7 +233,7 @@ impl<T: TokenSource> OutlookConnector<T> {
             Method::POST,
             "me/messages",
             json!({
-                "subject": "Triador: test draft",
+                "subject": TEST_DRAFT_SUBJECT,
                 "body": { "contentType": "text", "content": "Made by a Triador test. Safe to delete." },
             }),
         );
@@ -327,6 +335,46 @@ fn sign_in_error(error: AuthError) -> ConnectorError {
         other => ConnectorError::Unexpected(other.to_string()),
     }
 }
+
+/// The subject of the drafts made by [`OutlookConnector::create_test_draft`].
+pub const TEST_DRAFT_SUBJECT: &str = "Triador: test draft";
+
+/// The step of the delete proof that stopped.
+#[cfg(feature = "permanent-delete")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteProofStage {
+    /// Making the test draft. Nothing was left behind.
+    Create,
+    /// Deleting the test draft. The draft may still be in Drafts.
+    Delete,
+    /// Checking that the draft is gone. The draft may still be in Drafts.
+    Check,
+}
+
+/// Why the delete proof stopped, and at which step.
+#[cfg(feature = "permanent-delete")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteProofError {
+    /// The step that stopped.
+    pub stage: DeleteProofStage,
+    /// What went wrong.
+    pub error: ConnectorError,
+}
+
+#[cfg(feature = "permanent-delete")]
+impl std::fmt::Display for DeleteProofError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stage = match self.stage {
+            DeleteProofStage::Create => "creating the test draft",
+            DeleteProofStage::Delete => "deleting the test draft",
+            DeleteProofStage::Check => "checking the test draft is gone",
+        };
+        write!(f, "stopped while {stage}: {}", self.error)
+    }
+}
+
+#[cfg(feature = "permanent-delete")]
+impl std::error::Error for DeleteProofError {}
 
 #[cfg(test)]
 mod tests;

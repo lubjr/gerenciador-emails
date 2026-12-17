@@ -524,8 +524,12 @@ mod with_the_feature {
             .mount(&server)
             .await;
 
-        let outcome = connector(&server).prove_permanent_delete().await;
-        assert!(matches!(outcome, Err(ConnectorError::Unexpected(_))));
+        let failure = connector(&server)
+            .prove_permanent_delete()
+            .await
+            .unwrap_err();
+        assert_eq!(failure.stage, DeleteProofStage::Create);
+        assert!(matches!(failure.error, ConnectorError::Unexpected(_)));
     }
 
     #[tokio::test]
@@ -550,7 +554,40 @@ mod with_the_feature {
             .mount(&server)
             .await;
 
-        let outcome = connector(&server).prove_permanent_delete().await;
-        assert!(matches!(outcome, Err(ConnectorError::Unexpected(_))));
+        let failure = connector(&server)
+            .prove_permanent_delete()
+            .await
+            .unwrap_err();
+        assert_eq!(failure.stage, DeleteProofStage::Check);
+        assert!(matches!(failure.error, ConnectorError::Unexpected(_)));
+    }
+
+    #[tokio::test]
+    async fn proof_says_when_the_delete_itself_failed() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({ "id": "draft-1", "isDraft": true })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages/draft-1/permanentDelete"))
+            .respond_with(ResponseTemplate::new(411).set_body_raw("<html></html>", "text/html"))
+            .mount(&server)
+            .await;
+
+        let failure = connector(&server)
+            .prove_permanent_delete()
+            .await
+            .unwrap_err();
+        assert_eq!(failure.stage, DeleteProofStage::Delete);
+        assert!(
+            failure
+                .to_string()
+                .starts_with("stopped while deleting the test draft")
+        );
     }
 }

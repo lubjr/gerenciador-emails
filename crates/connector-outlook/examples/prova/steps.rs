@@ -5,7 +5,9 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use triador_connector_api::{FolderId, MessageChange, MoveOutcome};
-use triador_connector_outlook::connector::{OutlookConnector, TokenSource};
+use triador_connector_outlook::connector::{
+    DeleteProofError, DeleteProofStage, OutlookConnector, TEST_DRAFT_SUBJECT, TokenSource,
+};
 
 /// The folder the proof makes and moves its drafts into.
 pub const TEST_FOLDER: &str = "Triador teste";
@@ -159,8 +161,25 @@ pub async fn delete_draft<T: TokenSource>(connector: &OutlookConnector<T>) -> Li
         connector
             .prove_permanent_delete()
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|failure| delete_failure(&failure))?;
         Ok("o rascunho de teste foi criado, apagado de vez e sumiu".into())
     })
     .await
+}
+
+/// The report line for a failed delete proof: which step stopped and
+/// whether the test draft may be left in Drafts.
+pub fn delete_failure(failure: &DeleteProofError) -> String {
+    let error = &failure.error;
+    match failure.stage {
+        DeleteProofStage::Create => {
+            format!("parou ao criar o rascunho de teste, nenhum rascunho sobrou ({error})")
+        }
+        DeleteProofStage::Delete => format!(
+            "parou ao apagar: o rascunho \"{TEST_DRAFT_SUBJECT}\" ficou em Rascunhos ({error})"
+        ),
+        DeleteProofStage::Check => format!(
+            "parou ao conferir se sumiu: veja se o rascunho \"{TEST_DRAFT_SUBJECT}\" ficou em Rascunhos ({error})"
+        ),
+    }
 }
