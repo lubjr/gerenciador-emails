@@ -192,6 +192,10 @@ impl Respond for &'static FakeDraft {
                 Some(folder) => answer(200, json!({ "id": "draft-1", "parentFolderId": folder })),
                 None => answer(404, json!({ "error": { "code": "ErrorItemNotFound" } })),
             },
+            ("GET", "/v1.0/me/mailFolders/drafts/messages") => match folder.as_deref() {
+                Some("drafts-id") => answer(200, json!({ "value": [{ "id": "draft-1" }] })),
+                _ => answer(200, json!({ "value": [] })),
+            },
             other => panic!("unexpected call {other:?}"),
         }
     }

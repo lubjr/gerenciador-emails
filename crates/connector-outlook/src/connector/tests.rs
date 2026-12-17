@@ -439,6 +439,36 @@ mod with_the_feature {
     /// Pauses short enough that the tests do not wait for real.
     const SHORT_WAITS: [Duration; 2] = [Duration::from_millis(5), Duration::from_millis(10)];
 
+    const DRAFTS: &str = "/v1.0/me/mailFolders/drafts/messages";
+
+    /// A page of the Drafts listing, with only IDs, as the check asks.
+    fn drafts(ids: &[&str], next: Option<&str>) -> ResponseTemplate {
+        let value: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+        let mut body = json!({ "value": value });
+        if let Some(next) = next {
+            body["@odata.nextLink"] = json!(next);
+        }
+        ResponseTemplate::new(200).set_body_json(body)
+    }
+
+    /// Graph makes the test draft and accepts deleting it.
+    async fn made_and_deleted(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages"))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({ "id": "draft-1", "isDraft": true })),
+            )
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1.0/me/messages/draft-1/permanentDelete"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
     #[tokio::test]
     async fn the_port_alone_never_deletes() {
         let server = MockServer::start().await;
@@ -501,9 +531,16 @@ mod with_the_feature {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/v1.0/me/messages/draft-1"))
-            .respond_with(graph_error(404, "ErrorItemNotFound"))
+            .and(path(DRAFTS))
+            .and(query_param("$select", "id"))
+            .respond_with(drafts(&["other-draft"], None))
             .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1.0/me/messages/draft-1"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
             .mount(&server)
             .await;
 
@@ -552,8 +589,8 @@ mod with_the_feature {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/v1.0/me/messages/draft-1"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "draft-1" })))
+            .and(path(DRAFTS))
+            .respond_with(drafts(&["other-draft", "draft-1"], None))
             .mount(&server)
             .await;
 
@@ -563,7 +600,8 @@ mod with_the_feature {
             .unwrap_err();
         assert_eq!(failure.stage, DeleteProofStage::Check);
         assert!(matches!(failure.error, ConnectorError::Unexpected(_)));
-        assert!(failure.to_string().contains("still there"), "{failure}");
+        assert!(failure.to_string().contains("still in Drafts"), "{failure}");
+        assert!(!failure.to_string().contains("other-draft"), "{failure}");
         let looks = server
             .received_requests()
             .await
@@ -592,15 +630,15 @@ mod with_the_feature {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/v1.0/me/messages/draft-1"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "draft-1" })))
+            .and(path(DRAFTS))
+            .respond_with(drafts(&["draft-1"], None))
             .up_to_n_times(1)
             .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/v1.0/me/messages/draft-1"))
-            .respond_with(graph_error(404, "ErrorItemNotFound"))
+            .and(path(DRAFTS))
+            .respond_with(drafts(&[], None))
             .expect(1)
             .mount(&server)
             .await;
@@ -610,6 +648,69 @@ mod with_the_feature {
             .await
             .unwrap();
         assert!(took >= SHORT_WAITS[0], "{took:?}");
+    }
+
+    #[tokio::test]
+    async fn proof_counts_a_missing_drafts_folder_as_gone() {
+        let server = MockServer::start().await;
+        made_and_deleted(&server).await;
+        Mock::given(method("GET"))
+            .and(path(DRAFTS))
+            .respond_with(graph_error(404, "ErrorItemNotFound"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        connector(&server)
+            .prove_permanent_delete_waiting(&SHORT_WAITS)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn proof_looks_for_the_draft_on_every_page() {
+        let server = MockServer::start().await;
+        made_and_deleted(&server).await;
+        Mock::given(method("GET"))
+            .and(path(DRAFTS))
+            .and(query_param("$skiptoken", "page-2"))
+            .respond_with(drafts(&["draft-1"], None))
+            .mount(&server)
+            .await;
+        let next = format!("{}{DRAFTS}?$select=id&$skiptoken=page-2", server.uri());
+        Mock::given(method("GET"))
+            .and(path(DRAFTS))
+            .respond_with(drafts(&["other-draft"], Some(&next)))
+            .mount(&server)
+            .await;
+
+        let failure = connector(&server)
+            .prove_permanent_delete_waiting(&SHORT_WAITS)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.stage, DeleteProofStage::Check);
+        assert!(failure.to_string().contains("still in Drafts"), "{failure}");
+    }
+
+    #[tokio::test]
+    async fn proof_never_follows_a_page_link_to_another_host() {
+        let server = MockServer::start().await;
+        made_and_deleted(&server).await;
+        Mock::given(method("GET"))
+            .and(path(DRAFTS))
+            .respond_with(drafts(
+                &["other-draft"],
+                Some("https://elsewhere.invalid/v1.0/me/mailFolders/drafts/messages?$skiptoken=x"),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let failure = connector(&server)
+            .prove_permanent_delete_waiting(&SHORT_WAITS)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.stage, DeleteProofStage::Check);
     }
 
     #[test]
