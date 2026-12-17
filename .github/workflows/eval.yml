@@ -1,0 +1,79 @@
+name: Avaliação da IA
+
+# Rodada real da camada de IA sobre a base de exemplos (M1-11). Só por
+# disparo manual e só na main: a federação de identidade do projeto de teste
+# aceita apenas este repositório na ref refs/heads/main, então em PR o job
+# não autentica, de propósito. Nenhum e-mail de cliente entra aqui, só a
+# base anonimizada de crates/eval/fixtures.
+on:
+  workflow_dispatch:
+    inputs:
+      modelo:
+        description: Modelo do Gemini
+        type: choice
+        default: gemini-3.5-flash-lite
+        options:
+          - gemini-3.5-flash-lite
+          - gemini-2.5-flash-lite
+
+permissions:
+  contents: read
+
+# Uma rodada por vez, para não dividir a cota do projeto de teste.
+concurrency:
+  group: eval-ia
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  eval:
+    name: AI eval (Vertex AI)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Compila antes de pedir o token, para ele não gastar a validade
+      # esperando a compilação e não ficar visível para ela.
+      - name: Build
+        run: cargo build --release -p triador-eval
+      # Token de curta duração pela federação do GitHub. Nunca chave JSON:
+      # nenhum arquivo de credencial é gravado e o token fica mascarado.
+      - id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/317606785278/locations/global/workloadIdentityPools/github/providers/github-repo
+          service_account: triador-ci@triador-teste.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_lifetime: 900s
+          create_credentials_file: false
+          export_environment_variables: false
+      # São Paulo primeiro; Iowa só se o modelo não existir lá. Nunca a
+      # região global. O log mostra só contagens, métricas e IDs dos casos.
+      - name: Eval with Gemini's default filters
+        env:
+          TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
+          MODELO: ${{ inputs.modelo }}
+        run: >-
+          target/release/triador-eval --projeto triador-teste
+          --regiao southamerica-east1 --regiao us-central1
+          --modelo "$MODELO" --filtros padrao
+      # A mesma base com os filtros de conteúdo bloqueando só risco alto,
+      # para comparar quantos casos voltam bloqueados.
+      - name: Eval with filters that block only high risk
+        env:
+          TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
+          MODELO: ${{ inputs.modelo }}
+        run: >-
+          target/release/triador-eval --projeto triador-teste
+          --regiao southamerica-east1 --regiao us-central1
+          --modelo "$MODELO" --filtros so-alto
