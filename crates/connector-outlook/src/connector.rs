@@ -200,8 +200,8 @@ impl<T: TokenSource> OutlookConnector<T> {
     }
 
     /// Proves that deleting for good works, on a draft made for the proof:
-    /// creates the draft, deletes it for good and checks it is gone. It never
-    /// touches any other message (RF30, Arq 14 P4). Outlook may take a few
+    /// creates the draft, deletes it for good and checks it left Drafts. It
+    /// never touches any other message (RF30, Arq 14 P4). Outlook may take a few
     /// seconds to really delete, so the check looks again after 1, 2, 4, 8
     /// and 15 s, 30 s in all, and answers how long the draft took to go. On
     /// failure it says which step stopped, so the owner knows whether the
@@ -228,27 +228,67 @@ impl<T: TokenSource> OutlookConnector<T> {
             .await
             .map_err(failed(DeleteProofStage::Delete))?;
         let check = failed(DeleteProofStage::Check);
-        let look = GraphRequest::get(format!(
-            "me/messages/{}?$select=id",
-            segment(draft.as_str())
-        ));
         let deleted = Instant::now();
         let mut waits = waits.iter();
         loop {
             let token = self.token().await.map_err(check)?;
-            match self.graph.send(&token, &look).await {
-                Err(GraphError::NotFound) => return Ok(deleted.elapsed()),
-                Ok(_) => {}
+            match self.is_in_drafts(&token, &draft).await {
+                Ok(false) => return Ok(deleted.elapsed()),
+                Ok(true) => {}
                 Err(error) => return Err(check(connector_error(error))),
             }
             let Some(&wait) = waits.next() else {
                 return Err(check(ConnectorError::Unexpected(format!(
-                    "the draft is still there after {} s",
+                    "the draft is still in Drafts after {} s",
                     deleted.elapsed().as_secs()
                 ))));
             };
             tokio::time::sleep(wait).await;
         }
+    }
+
+    /// Whether the draft is still listed in Drafts. A message deleted for
+    /// good can still be found by its ID for a while, because Outlook keeps
+    /// it in a hidden folder, so the proof looks at Drafts itself. Graph
+    /// can't filter messages by ID, so the folder is listed with only the
+    /// IDs, page by page; the other drafts' IDs are compared and dropped,
+    /// never kept or shown. A Drafts folder that isn't there counts as gone.
+    #[cfg(feature = "permanent-delete")]
+    async fn is_in_drafts(
+        &self,
+        token: &AccessToken,
+        draft: &MessageId,
+    ) -> Result<bool, GraphError> {
+        #[derive(Deserialize)]
+        struct Page {
+            value: Vec<Listed>,
+            #[serde(rename = "@odata.nextLink")]
+            next_link: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Listed {
+            id: String,
+        }
+
+        let mut path = "me/mailFolders/drafts/messages?$select=id&$top=100".to_owned();
+        for _ in 0..DRAFTS_MAX_PAGES {
+            let answer = match self.graph.send(token, &GraphRequest::get(path)).await {
+                Err(GraphError::NotFound) => return Ok(false),
+                answer => answer?,
+            };
+            let page: Page = serde_json::from_value(answer)
+                .map_err(|_| GraphError::BadAnswer("a Drafts page without IDs".into()))?;
+            if page.value.iter().any(|listed| listed.id == draft.as_str()) {
+                return Ok(true);
+            }
+            match page.next_link {
+                Some(link) => path = self.graph.relative(&link)?,
+                None => return Ok(false),
+            }
+        }
+        Err(GraphError::BadAnswer(format!(
+            "Drafts has more than {DRAFTS_MAX_PAGES} pages"
+        )))
     }
 
     /// Creates a draft with invented text, made only for tests, and checks
@@ -365,6 +405,10 @@ fn sign_in_error(error: AuthError) -> ConnectorError {
 
 /// The subject of the drafts made by [`OutlookConnector::create_test_draft`].
 pub const TEST_DRAFT_SUBJECT: &str = "Triador: test draft";
+
+/// The most pages of Drafts read in one look, so a loop on a bad link ends.
+#[cfg(feature = "permanent-delete")]
+const DRAFTS_MAX_PAGES: usize = 50;
 
 /// The pauses between the looks that check a deleted draft is gone:
 /// Outlook may answer the delete before the draft really goes.
