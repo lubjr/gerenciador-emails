@@ -21,9 +21,8 @@ O workflow "Avaliação da IA" classifica a base anonimizada de `crates/eval/fix
 
 ## Qual região escolher
 
-O projeto de teste só alcança os Flash-Lite fora de São Paulo e de Iowa. A ordem do arquiteto:
+`us` é o padrão, no menu e na configuração do app: o multirregião dos Estados Unidos, que mantém o processamento nos EUA. O projeto de teste alcança os Flash-Lite lá, e não em São Paulo nem em Iowa.
 
-1. `us` (padrão do menu): o multirregião dos Estados Unidos, que mantém o processamento nos EUA.
-2. `global`: só se `us` der 404 ("no region offered the model"). O endpoint global pode processar em qualquer lugar.
+`global` é só o plano B, se `us` der 404 ("no region offered the model"). O endpoint global pode processar em qualquer lugar.
 
 `southamerica-east1` e `us-central1` ficam no menu para quando o modelo estiver lá.

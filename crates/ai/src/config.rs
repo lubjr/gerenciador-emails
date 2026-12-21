@@ -1,11 +1,12 @@
 //! Where and how the Gemini provider is called.
 //!
-//! The region comes from the configuration. São Paulo is the default for
-//! LGPD and Iowa the alternative. When the project can reach the model only
-//! outside those two, the architect's order is the United States
-//! multi-region first, which keeps the processing in the US, and the global
-//! endpoint, which may process anywhere, only after it. Each has its own
-//! host, taken from Google's documentation of Vertex AI locations.
+//! The region comes from the configuration. The default is the United
+//! States multi-region, which keeps the processing in the US: the projects
+//! reach the Flash-Lite models there and not in São Paulo or Iowa. The
+//! global endpoint, which may process anywhere, is only plan B, if `us`
+//! answers 404 (architect's decision of 2026-12-21). São Paulo and Iowa stay
+//! for when the model is offered there. Each location has its own host,
+//! taken from Google's documentation of Vertex AI locations.
 
 use std::fmt;
 
@@ -14,20 +15,21 @@ use serde::Deserialize;
 /// A Google Cloud region where the model may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Region {
-    /// São Paulo, the default.
-    #[default]
+    /// São Paulo, for when the model is offered there.
     SouthAmericaEast1,
-    /// Iowa, if the model is not offered in São Paulo.
+    /// Iowa, for when the model is offered there.
     UsCentral1,
-    /// The United States multi-region: the processing stays in the US.
+    /// The United States multi-region, the default: the processing stays
+    /// in the US.
+    #[default]
     Us,
-    /// The global endpoint, which may process anywhere. Only after the US
-    /// multi-region, with Vertex AI's cache off in the project.
+    /// The global endpoint, which may process anywhere. Plan B only, if
+    /// `us` answers 404, with Vertex AI's cache off in the project.
     Global,
 }
 
 impl Region {
-    /// Every region the app allows, in the order to try them.
+    /// Every region the app allows.
     pub const ALL: [Self; 4] = [
         Self::SouthAmericaEast1,
         Self::UsCentral1,
@@ -120,14 +122,14 @@ impl Model {
 /// The Gemini provider's settings, as read from the configuration file.
 ///
 /// ```json
-/// { "project_id": "...", "region": "southamerica-east1" }
+/// { "project_id": "...", "region": "us" }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeminiConfig {
     /// The Google Cloud project that runs the model.
     pub project_id: String,
-    /// The region, São Paulo when left out.
+    /// The region, the US multi-region when left out.
     #[serde(default)]
     pub region: Region,
     /// The model, Gemini 3.5 Flash-Lite when left out.
@@ -216,10 +218,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sao_paulo_is_the_default() {
+    fn the_us_multi_region_is_the_default() {
         let config = GeminiConfig::from_json(r#"{ "project_id": "triador-teste" }"#).unwrap();
-        assert_eq!(config.region, Region::SouthAmericaEast1);
+        assert_eq!(config.region, Region::Us);
         assert_eq!(config.model, Model::Flash35Lite);
+    }
+
+    #[test]
+    fn sao_paulo_can_still_be_chosen() {
+        let config = GeminiConfig::from_json(
+            r#"{ "project_id": "triador-teste", "region": "southamerica-east1" }"#,
+        )
+        .unwrap();
         assert_eq!(
             config.endpoint(),
             "https://southamerica-east1-aiplatform.googleapis.com/v1/projects/triador-teste/locations/southamerica-east1/publishers/google/models/gemini-3.5-flash-lite:generateContent"
@@ -227,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn iowa_is_the_alternative() {
+    fn iowa_can_still_be_chosen() {
         let config = GeminiConfig::from_json(
             r#"{ "project_id": "triador-teste", "region": "us-central1" }"#,
         )

@@ -11,8 +11,8 @@ pub const USAGE: &str = "uso: triador-eval --projeto <id> [--regiao <região>]..
 pub struct Args {
     /// The Google Cloud project.
     pub project: String,
-    /// The regions to try, in order. São Paulo, then Iowa, when none is
-    /// given.
+    /// The regions to try, in order. The US multi-region alone when none
+    /// is given; the global endpoint only when asked for.
     pub regions: Vec<Region>,
     /// The model.
     pub model: Model,
@@ -53,7 +53,7 @@ pub fn parse(words: &[String]) -> Result<Args, String> {
     }
     let project = project.ok_or("falta --projeto")?;
     if regions.is_empty() {
-        regions = vec![Region::SouthAmericaEast1, Region::UsCentral1];
+        regions = vec![Region::default()];
     }
     for &region in &regions {
         GeminiConfig::new(project.as_str(), region, model).map_err(|e| e.to_string())?;
@@ -79,12 +79,9 @@ mod tests {
     }
 
     #[test]
-    fn sao_paulo_then_iowa_by_default() {
+    fn the_us_multi_region_by_default() {
         let args = parse(&words("--projeto triador-teste")).unwrap();
-        assert_eq!(
-            args.regions,
-            [Region::SouthAmericaEast1, Region::UsCentral1]
-        );
+        assert_eq!(args.regions, [Region::Us]);
         assert_eq!(args.model, Model::Flash35Lite);
         assert_eq!(args.filters, SafetyFilters::Default);
     }
