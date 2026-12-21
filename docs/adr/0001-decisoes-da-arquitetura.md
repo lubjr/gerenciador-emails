@@ -19,7 +19,7 @@ O Triador é um app de computador para Windows que organiza a caixa do Outlook d
 | A5 | Sincronização | Consulta delta periódica, sem webhook, com fila de operações que pode repetir sem efeito colateral |
 | A6 | Segundo plano | Processo único perto do relógio, iniciado com o Windows; a janela é destruída ao fechar |
 | A7 | Classificação | Triagem em camadas: segurança, listas, regras protegidas, sinais de cabeçalho, aprendizado local e, por último, IA |
-| A8 | IA | Gemini 3.5 Flash-Lite pelo Vertex AI, sem uso dos dados para treino, provedor trocável. Região São Paulo (`southamerica-east1`) ou `us-central1`, nunca o endpoint global (15 T2) |
+| A8 | IA | Gemini 3.5 Flash-Lite pelo Vertex AI, sem uso dos dados para treino, provedor trocável. Região é configuração, com o multirregião `us` como padrão, que mantém o processamento nos EUA. O endpoint global é só o plano B, se `us` der 404, com o cache do Vertex (`cacheConfig`) desligado (15 T2, ajustada em 2026-12-21) |
 | A9 | Chave da IA | No app: chave de API restrita ao Vertex AI, num projeto Google Cloud só de produção, guardada no Gerenciador de Credenciais do Windows na instalação. No CI: classificador falso; IA real só por disparo manual, em projeto de teste, com federação de identidade do GitHub (15 T2). Antes do segundo cliente: um intermediário mínimo (seção 12, em aberto) |
 | A10 | Exclusão definitiva | Graph `permanentDelete`, bloqueado pelo recurso de compilação `permanent-delete`, desligado em toda versão alfa. Não existe configuração de modo teste no app (14 P4, 15 T5) |
 | A11 | Leitura segura | HTML sanitizado em Rust e exibido num quadro isolado, sem scripts e sem imagens remotas |
@@ -27,6 +27,10 @@ O Triador é um app de computador para Windows que organiza a caixa do Outlook d
 | A13 | Repositório | Workspace Cargo com o núcleo separado dos conectores, pronto para Gmail e Linux |
 
 Regra de ouro herdada da RN01: em qualquer dúvida de implementação, o sistema prefere deixar passar lixo a esconder algo importante.
+
+## Mudanças
+
+- 2026-12-21: A8. O projeto de teste respondeu 404 para os Gemini Flash-Lite em `southamerica-east1` e `us-central1`, e o multirregião `us` respondeu. O arquiteto trocou "São Paulo ou `us-central1`, nunca o endpoint global" por `us` como padrão e o global só como plano B, com o cache desligado. O dono do produto aprovou.
 
 ## Consequências
 
