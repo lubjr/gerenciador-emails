@@ -15,5 +15,6 @@ Rust, Tauri 2 + Svelte 5, SQLite, Microsoft Graph e Vertex AI (Gemini).
 - [Como compilar](docs/como-compilar.md)
 - [Como publicar uma versão](docs/como-publicar.md)
 - [Como rodar a prova do Outlook](docs/prova-outlook.md)
+- [Como funciona a sincronização](docs/sincronizacao.md)
 - [Guia de contribuição](CONTRIBUTING.md)
 - [Decisões técnicas (ADRs)](docs/adr/)

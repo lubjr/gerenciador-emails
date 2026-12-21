@@ -4154,8 +4154,10 @@ dependencies = [
 name = "triador-sync"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
  "triador-connector-api",
  "triador-core",
+ "triador-store",
 ]
 
 [[package]]

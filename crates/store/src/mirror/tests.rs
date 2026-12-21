@@ -513,3 +513,39 @@ fn listed_emails_and_errors_never_show_the_email_text() {
     }
     assert_eq!(listed[0].subject.expose(), "Assunto inventado m1");
 }
+
+#[test]
+fn a_read_again_marks_only_what_did_not_come_back_since_its_date() {
+    let mut mailbox = mailbox();
+    let arrival = page(
+        FolderRole::Inbox,
+        vec![
+            email("old", FolderRole::Inbox, 0),
+            email("gone", FolderRole::Inbox, 60),
+            email("back", FolderRole::Inbox, 61),
+        ],
+        vec![],
+        "inbox-1",
+    );
+    apply_page(&mut mailbox.connection, mailbox.account, &arrival).unwrap();
+    let since = OffsetDateTime::parse("2026-12-01T12:30:00Z", &Rfc3339).unwrap();
+    let came_back = HashSet::from([MessageId::new("back")]);
+
+    let marked = mark_missing_outside(
+        &mut mailbox.connection,
+        mailbox.account,
+        FolderRole::Inbox,
+        &came_back,
+        Some(since),
+    )
+    .unwrap();
+
+    assert_eq!(marked, 1);
+    assert_eq!(shown(&mailbox, "gone"), (FolderRole::Inbox, true));
+    assert_eq!(shown(&mailbox, "old"), (FolderRole::Inbox, false));
+    assert_eq!(shown(&mailbox, "back"), (FolderRole::Inbox, false));
+    assert_eq!(
+        folder(&mailbox.connection, mailbox.account, FolderRole::Inbox).unwrap(),
+        Some(provider(FolderRole::Inbox))
+    );
+}

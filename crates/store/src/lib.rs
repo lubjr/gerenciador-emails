@@ -9,6 +9,10 @@ mod migrations;
 pub mod mirror;
 mod vault;
 
+/// The connection every function here takes, so callers need no SQLite
+/// crate of their own.
+pub use rusqlite::Connection;
+
 pub use cipher::{CACHE_SIZE_KIB, DatabaseKey, StoreError, open};
 pub use migrations::{SCHEMA_VERSION, migrate};
 pub use vault::{KeyVault, database_path, open_with_vault};
