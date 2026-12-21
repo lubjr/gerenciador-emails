@@ -22,7 +22,7 @@ use crate::cipher::StoreError;
 
 /// A mail account in the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct AccountId(i64);
+pub struct AccountId(pub(crate) i64);
 
 /// The role of a followed folder (Arq 5.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -49,7 +49,7 @@ impl FolderRole {
         Self::DeletedItems,
     ];
 
-    const fn code(self) -> &'static str {
+    pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::Inbox => "inbox",
             Self::DeletedItems => "deleted",
@@ -408,7 +408,7 @@ pub fn list_folder(
 
 /// A date as the database keeps it: UTC, to the second, so the text sorts
 /// in time order.
-fn date_text(date: OffsetDateTime) -> Result<String, StoreError> {
+pub(crate) fn date_text(date: OffsetDateTime) -> Result<String, StoreError> {
     date.to_offset(UtcOffset::UTC)
         .replace_nanosecond(0)
         .map_err(|_| StoreError::BadDate)?
