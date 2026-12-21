@@ -1,0 +1,34 @@
+# Banco de dados local
+
+O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (Arq 8), em `%LOCALAPPDATA%\io.github.lubjr.triador\triador.db`. A chave fica no Gerenciador de Credenciais do Windows, nunca em arquivo.
+
+## Migrações
+
+- Cada mudança no esquema é um arquivo SQL numerado em `crates/store/migrations/`, como `0001_mirror.sql`.
+- O `user_version` do banco diz quantas migrações já rodaram. Na abertura, o app roda as que faltam, em ordem, numa transação só: se uma falhar, o banco fica como estava.
+- Uma migração que já está na `main` nunca é editada. Para mudar o esquema, crie a próxima e ponha o arquivo na lista `MIGRATIONS` de `crates/store/src/migrations.rs`. Um teste guarda a impressão digital de cada migração publicada e falha se alguém editar uma delas.
+- Um banco feito por uma versão mais nova do app é recusado, para não perder dado.
+
+## Convenções
+
+- Datas em texto RFC 3339, em UTC.
+- Sim ou não em 0 e 1.
+- Tabelas `STRICT`, com chaves estrangeiras ligadas em toda conexão.
+- Nada é apagado do banco no M2. Apagar a cópia local (RF30) é do M5.
+
+## Tabelas (versão 1)
+
+| Tabela | O que guarda |
+|---|---|
+| `accounts` | Uma conta conectada: o provedor (`outlook`) e o ID da conta nele. |
+| `folders` | As pastas acompanhadas, pelo papel: `inbox` (Caixa de Entrada), `deleted` (Itens Excluídos), `look` (Vale uma olhada), `promotions` (Promoções e avisos) e `dangerous` (Perigosos), com o ID da pasta no provedor. Um papel por conta. |
+| `emails` | Um e-mail: ID imutável no provedor, conta, pasta que o Outlook informou (`outlook_folder_id`), pasta que o app mostra (`shown_folder_id`), marca de fora das pastas acompanhadas (`outside_tracked`), data de chegada, remetente, assunto, tamanho, se tem anexo, `webLink`, `List-Unsubscribe` e os `Authentication-Results` em lista JSON. |
+| `bodies` | O corpo de cada e-mail, à parte, para a lista não carregar corpos. |
+| `delta_state` | O cursor da leitura incremental de cada pasta. |
+| `operations` | A fila de operações: o e-mail, a pasta de origem e a de destino, e o estado (`pending`, `done` ou `discarded`). |
+| `first_organization` | A primeira organização de cada conta: desde quando, estado (`running`, `paused` ou `finished`), feitos e total. |
+| `email_search` | Índice FTS5 por nome e endereço do remetente e por assunto, sem acento. Ele guarda só os termos; gatilhos em `emails` o mantêm igual à tabela. |
+
+As duas pastas de cada e-mail seguem a decisão do tech lead para o M2: a fila de operações muda a pasta mostrada na hora, e só a leitura incremental muda a pasta do Outlook.
+
+Classificações, regras e correções entram no marco que as usa.

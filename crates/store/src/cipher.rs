@@ -74,6 +74,8 @@ pub enum StoreError {
     NoDataDir,
     /// The folder of the database could not be made.
     Io(std::io::Error),
+    /// The database was written by a newer version of the app.
+    NewerSchema,
     /// Any other SQLite failure.
     Sqlite(rusqlite::Error),
 }
@@ -91,6 +93,7 @@ impl fmt::Display for StoreError {
             Self::Random(_) => f.write_str("the secure random source failed"),
             Self::NoDataDir => f.write_str("there is no local data folder for the app"),
             Self::Io(error) => write!(f, "the database folder could not be made: {error}"),
+            Self::NewerSchema => f.write_str("the database was made by a newer version of the app"),
             Self::Sqlite(error) => write!(f, "database error: {error}"),
         }
     }
@@ -102,9 +105,12 @@ impl std::error::Error for StoreError {
             Self::Sqlite(error) => Some(error),
             Self::Vault(error) => Some(error),
             Self::Io(error) => Some(error),
-            Self::WrongKey | Self::NoCipher | Self::KeyMissing | Self::BadKey | Self::NoDataDir => {
-                None
-            }
+            Self::WrongKey
+            | Self::NoCipher
+            | Self::KeyMissing
+            | Self::BadKey
+            | Self::NoDataDir
+            | Self::NewerSchema => None,
             Self::Random(_) => None,
         }
     }
@@ -182,7 +188,7 @@ pub fn open(path: &Path, key: Option<&DatabaseKey>) -> Result<Connection, StoreE
         Err(error) => return Err(error.into()),
     }
     connection.execute_batch(&format!(
-        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -{CACHE_SIZE_KIB};"
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -{CACHE_SIZE_KIB}; PRAGMA foreign_keys = ON;"
     ))?;
     Ok(connection)
 }
