@@ -15,6 +15,15 @@ on:
         options:
           - gemini-3.5-flash-lite
           - gemini-2.5-flash-lite
+      regiao:
+        description: Região do Vertex AI (us primeiro; global só se us der 404)
+        type: choice
+        default: us
+        options:
+          - us
+          - global
+          - southamerica-east1
+          - us-central1
 
 permissions:
   contents: read
@@ -57,15 +66,19 @@ jobs:
           access_token_lifetime: 900s
           create_credentials_file: false
           export_environment_variables: false
-      # São Paulo primeiro; Iowa só se o modelo não existir lá. Nunca a
-      # região global. O log mostra só contagens, métricas e IDs dos casos.
+      # A região vem do menu. O projeto de teste só alcança os Flash-Lite
+      # fora de São Paulo e de Iowa, então a ordem do arquiteto é o
+      # multirregião us primeiro e o endpoint global só se us der 404, com o
+      # cache do Vertex desligado no projeto. O log mostra só contagens,
+      # métricas e IDs dos casos.
       - name: Eval with Gemini's default filters
         env:
           TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
           MODELO: ${{ inputs.modelo }}
+          REGIAO: ${{ inputs.regiao }}
         run: >-
           target/release/triador-eval --projeto triador-teste
-          --regiao southamerica-east1 --regiao us-central1
+          --regiao "$REGIAO"
           --modelo "$MODELO" --filtros padrao
       # A mesma base com os filtros de conteúdo bloqueando só risco alto,
       # para comparar quantos casos voltam bloqueados.
@@ -73,7 +86,8 @@ jobs:
         env:
           TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
           MODELO: ${{ inputs.modelo }}
+          REGIAO: ${{ inputs.regiao }}
         run: >-
           target/release/triador-eval --projeto triador-teste
-          --regiao southamerica-east1 --regiao us-central1
+          --regiao "$REGIAO"
           --modelo "$MODELO" --filtros so-alto
