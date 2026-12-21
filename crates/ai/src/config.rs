@@ -1,8 +1,11 @@
 //! Where and how the Gemini provider is called.
 //!
 //! The region comes from the configuration. São Paulo is the default for
-//! LGPD and Iowa the alternative; the global endpoint, which may process
-//! anywhere, is refused (Arq 15 T2).
+//! LGPD and Iowa the alternative. When the project can reach the model only
+//! outside those two, the architect's order is the United States
+//! multi-region first, which keeps the processing in the US, and the global
+//! endpoint, which may process anywhere, only after it. Each has its own
+//! host, taken from Google's documentation of Vertex AI locations.
 
 use std::fmt;
 
@@ -16,14 +19,41 @@ pub enum Region {
     SouthAmericaEast1,
     /// Iowa, if the model is not offered in São Paulo.
     UsCentral1,
+    /// The United States multi-region: the processing stays in the US.
+    Us,
+    /// The global endpoint, which may process anywhere. Only after the US
+    /// multi-region, with Vertex AI's cache off in the project.
+    Global,
 }
 
 impl Region {
-    /// The region's name in Google Cloud.
+    /// Every region the app allows, in the order to try them.
+    pub const ALL: [Self; 4] = [
+        Self::SouthAmericaEast1,
+        Self::UsCentral1,
+        Self::Us,
+        Self::Global,
+    ];
+
+    /// The location's name in Google Cloud, as it goes in the path.
     pub const fn name(self) -> &'static str {
         match self {
             Self::SouthAmericaEast1 => "southamerica-east1",
             Self::UsCentral1 => "us-central1",
+            Self::Us => "us",
+            Self::Global => "global",
+        }
+    }
+
+    /// The host that serves the location: `<region>-aiplatform` for a
+    /// region, `aiplatform.us.rep` for the US multi-region and plain
+    /// `aiplatform` for the global endpoint.
+    pub const fn host(self) -> &'static str {
+        match self {
+            Self::SouthAmericaEast1 => "southamerica-east1-aiplatform.googleapis.com",
+            Self::UsCentral1 => "us-central1-aiplatform.googleapis.com",
+            Self::Us => "aiplatform.us.rep.googleapis.com",
+            Self::Global => "aiplatform.googleapis.com",
         }
     }
 }
@@ -43,7 +73,8 @@ impl std::str::FromStr for Region {
         match value.trim() {
             "southamerica-east1" => Ok(Self::SouthAmericaEast1),
             "us-central1" => Ok(Self::UsCentral1),
-            "global" => Err(ConfigError::GlobalEndpoint),
+            "us" => Ok(Self::Us),
+            "global" => Ok(Self::Global),
             _ => Err(ConfigError::UnknownRegion),
         }
     }
@@ -122,13 +153,8 @@ impl GeminiConfig {
 
     /// Reads the settings from JSON text.
     pub fn from_json(text: &str) -> Result<Self, ConfigError> {
-        let config: Self = serde_json::from_str(text).map_err(|error| {
-            if error.to_string().contains(GLOBAL_REFUSED) {
-                ConfigError::GlobalEndpoint
-            } else {
-                ConfigError::Invalid(error.to_string())
-            }
-        })?;
+        let config: Self =
+            serde_json::from_str(text).map_err(|error| ConfigError::Invalid(error.to_string()))?;
         config.check()?;
         Ok(config)
     }
@@ -146,26 +172,23 @@ impl GeminiConfig {
         }
     }
 
-    /// The `generateContent` address of the model in the region. It always
-    /// names the region, so the call never goes to the global endpoint.
+    /// The `generateContent` address of the model: the location's host and
+    /// the same location in the path.
     pub fn endpoint(&self) -> String {
-        let region = self.region.name();
         format!(
-            "https://{region}-aiplatform.googleapis.com/v1/projects/{}/locations/{region}/publishers/google/models/{}:generateContent",
+            "https://{}/v1/projects/{}/locations/{}/publishers/google/models/{}:generateContent",
+            self.region.host(),
             self.project_id,
+            self.region.name(),
             self.model.id()
         )
     }
 }
 
-const GLOBAL_REFUSED: &str = "the global endpoint is not allowed";
-
 /// Why the settings were refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConfigError {
-    /// The region is `global`, which may process the text anywhere.
-    GlobalEndpoint,
     /// The region is not one the app allows.
     UnknownRegion,
     /// The project ID is empty or has characters Google Cloud never uses.
@@ -177,11 +200,8 @@ pub enum ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::GlobalEndpoint => {
-                write!(f, "{GLOBAL_REFUSED}: use southamerica-east1 or us-central1")
-            }
             Self::UnknownRegion => {
-                f.write_str("the region must be southamerica-east1 or us-central1")
+                f.write_str("the region must be southamerica-east1, us-central1, us or global")
             }
             Self::InvalidProject => f.write_str("the project ID is not a Google Cloud project ID"),
             Self::Invalid(why) => write!(f, "the AI settings could not be read: {why}"),
@@ -221,12 +241,35 @@ mod tests {
     }
 
     #[test]
-    fn the_global_endpoint_is_refused() {
-        let error =
+    fn the_us_multi_region_has_its_own_host() {
+        let config =
+            GeminiConfig::from_json(r#"{ "project_id": "triador-teste", "region": "us" }"#)
+                .unwrap();
+        assert_eq!(config.region, Region::Us);
+        assert_eq!(
+            config.endpoint(),
+            "https://aiplatform.us.rep.googleapis.com/v1/projects/triador-teste/locations/us/publishers/google/models/gemini-3.5-flash-lite:generateContent"
+        );
+    }
+
+    #[test]
+    fn the_global_endpoint_has_no_region_in_the_host() {
+        let config =
             GeminiConfig::from_json(r#"{ "project_id": "triador-teste", "region": "global" }"#)
-                .unwrap_err();
-        assert_eq!(error, ConfigError::GlobalEndpoint);
-        assert_eq!("global".parse::<Region>(), Err(ConfigError::GlobalEndpoint));
+                .unwrap();
+        assert_eq!(config.region, Region::Global);
+        assert_eq!(
+            config.endpoint(),
+            "https://aiplatform.googleapis.com/v1/projects/triador-teste/locations/global/publishers/google/models/gemini-3.5-flash-lite:generateContent"
+        );
+    }
+
+    #[test]
+    fn every_region_reads_back_from_its_name() {
+        for region in Region::ALL {
+            assert_eq!(region.name().parse::<Region>(), Ok(region));
+            assert!(region.host().ends_with(".googleapis.com"));
+        }
     }
 
     #[test]

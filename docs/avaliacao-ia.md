@@ -11,10 +11,19 @@ O workflow "Avaliação da IA" classifica a base anonimizada de `crates/eval/fix
    ```
 
 2. Federação de identidade do GitHub com o provedor e a conta de serviço `triador-ci` que estão no `.github/workflows/eval.yml`. Ela aceita só este repositório na `main`. A conta de serviço tem `roles/aiplatform.user` e a federação pode agir como ela (`roles/iam.workloadIdentityUser`). Nunca chave JSON.
-3. Cache do Vertex desligado no projeto (`cacheConfig` com `disableCache: true`).
+3. Cache do Vertex desligado no projeto (`cacheConfig` com `disableCache: true`). Ele é obrigatório para rodar no endpoint global.
 
 ## Rodar
 
 1. No GitHub, abra Actions, escolha "Avaliação da IA" e clique em "Run workflow" na `main`.
-2. Escolha o modelo e confirme.
-3. Os números saem no resumo do job: duas passadas, com o filtro de segurança padrão e com o filtro só para risco alto.
+2. Escolha o modelo e a região, e confirme.
+3. Os números saem no resumo do job: duas passadas, com o filtro de segurança padrão e com o filtro só para risco alto. O resumo diz a região usada.
+
+## Qual região escolher
+
+O projeto de teste só alcança os Flash-Lite fora de São Paulo e de Iowa. A ordem do arquiteto:
+
+1. `us` (padrão do menu): o multirregião dos Estados Unidos, que mantém o processamento nos EUA.
+2. `global`: só se `us` der 404 ("no region offered the model"). O endpoint global pode processar em qualquer lugar.
+
+`southamerica-east1` e `us-central1` ficam no menu para quando o modelo estiver lá.

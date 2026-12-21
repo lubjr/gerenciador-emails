@@ -101,9 +101,8 @@ mod tests {
     }
 
     #[test]
-    fn the_global_endpoint_and_bad_input_are_refused() {
+    fn bad_input_is_refused() {
         for line in [
-            "--projeto triador-teste --regiao global",
             "--projeto triador-teste --regiao europe-west1",
             "--projeto Triador/../x",
             "--regiao us-central1",
@@ -114,7 +113,16 @@ mod tests {
         ] {
             assert!(parse(&words(line)).is_err(), "{line}");
         }
-        let error = parse(&words("--projeto triador-teste --regiao global")).unwrap_err();
-        assert!(error.contains("global endpoint"), "{error}");
+        let error = parse(&words("--projeto triador-teste --regiao europe-west1")).unwrap_err();
+        assert!(error.contains("region must be"), "{error}");
+    }
+
+    #[test]
+    fn the_us_multi_region_then_global_can_be_asked_for() {
+        let args = parse(&words(
+            "--projeto triador-teste --regiao us --regiao global",
+        ))
+        .unwrap();
+        assert_eq!(args.regions, [Region::Us, Region::Global]);
     }
 }
