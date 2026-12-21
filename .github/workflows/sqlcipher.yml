@@ -46,18 +46,25 @@ jobs:
       - name: Install toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # O OpenSSL entra só pelo SQLCipher; nenhuma outra crate pode trazê-lo.
+      # O OpenSSL entra só pelo SQLCipher do store; nenhuma outra crate pode
+      # trazê-lo. Confere quem usa cada elo direto (openssl-sys, depois o
+      # SQLite, depois o rusqlite), então crates que dependem do store, como
+      # a sync, não contam como outro caminho.
       - name: OpenSSL only under rusqlite
         shell: bash
         run: |
-          cargo tree -i openssl-sys --workspace --all-features --target all --prefix none --edges normal \
-            | sort -u | tee openssl-tree.txt
-          grep -q '^rusqlite ' openssl-tree.txt
-          others=$(grep -v -E '^(openssl-sys|libsqlite3-sys|rusqlite|triador-store) ' openssl-tree.txt || true)
-          if [ -n "$others" ]; then
-            echo "OpenSSL chegando por outro caminho:"
-            echo "$others"
-            exit 1
-          fi
+          # Quem usa $1 diretamente tem de ser só $2.
+          only_used_by() {
+            users=$(cargo tree -i "$1" --workspace --all-features --target all --prefix none \
+              --edges normal --depth 1 | awk '{print $1}' | sort -u | grep -v -x "$1" | paste -sd ' ')
+            echo "$1 usado por: $users"
+            if [ "$users" != "$2" ]; then
+              echo "OpenSSL chegando por outro caminho: $1 deveria ser usado só por $2"
+              exit 1
+            fi
+          }
+          only_used_by openssl-sys libsqlite3-sys
+          only_used_by libsqlite3-sys rusqlite
+          only_used_by rusqlite triador-store
       - name: Benchmark
         run: cargo bench -p triador-store --bench sqlcipher
