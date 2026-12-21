@@ -70,6 +70,9 @@ struct State {
     offline_from: Option<usize>,
     /// This call never answers, as when the app closes while it waits.
     stall_at: Option<usize>,
+    /// This move is made, then never answers, as when the app closes
+    /// after the provider moved and before the app heard back.
+    stall_after: Option<usize>,
     /// Emails whose details always fail, each with its error.
     broken_details: HashMap<MessageId, ConnectorError>,
 }
@@ -133,6 +136,7 @@ impl Default for FakeMailbox {
                 failures: HashMap::new(),
                 offline_from: None,
                 stall_at: None,
+                stall_after: None,
                 broken_details: HashMap::new(),
             }),
         }
@@ -268,6 +272,12 @@ impl FakeMailbox {
     /// closes in the middle.
     pub(crate) fn stall_at(&self, call: usize) {
         self.lock().stall_at = Some(call);
+    }
+
+    /// Call `call`, counted from one over every kind, does its work and then
+    /// never answers. Only moves honour it.
+    pub(crate) fn stall_after(&self, call: usize) {
+        self.lock().stall_after = Some(call);
     }
 
     /// The details of `id` fail with `error` in every read, while the other
@@ -568,11 +578,18 @@ impl MailConnector for FakeMailbox {
         folder: &FolderId,
     ) -> ConnectorResult<MoveOutcome> {
         self.begin(|calls| &mut calls.move_message).await?;
-        let mut state = self.lock();
-        if !state.folders.contains_key(folder) {
-            return Err(ConnectorError::NotFound);
+        let (outcome, stalled) = {
+            let mut state = self.lock();
+            if !state.folders.contains_key(folder) {
+                return Err(ConnectorError::NotFound);
+            }
+            let outcome = state.move_to(message, folder);
+            (outcome, state.stall_after == Some(state.calls.total()))
+        };
+        if stalled {
+            std::future::pending::<()>().await;
         }
-        state.move_to(message, folder)
+        outcome
     }
 
     async fn folder_parent(&self, folder: &FolderId) -> ConnectorResult<FolderId> {

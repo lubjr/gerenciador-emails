@@ -7,6 +7,7 @@
 mod cipher;
 mod migrations;
 pub mod mirror;
+pub mod queue;
 mod vault;
 
 /// The connection every function here takes, so callers need no SQLite

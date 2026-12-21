@@ -25,7 +25,7 @@ O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (
 | `emails` | Um e-mail: ID imutável no provedor, conta, pasta que o Outlook informou (`outlook_folder_id`), pasta que o app mostra (`shown_folder_id`), marca de fora das pastas acompanhadas (`outside_tracked`), data de chegada, remetente, assunto, tamanho, se tem anexo, `webLink`, `List-Unsubscribe` e os `Authentication-Results` em lista JSON. |
 | `bodies` | O corpo de cada e-mail, à parte, para a lista não carregar corpos. |
 | `delta_state` | O cursor da leitura incremental de cada pasta. |
-| `operations` | A fila de operações: o e-mail, a pasta de origem e a de destino, e o estado (`pending`, `done` ou `discarded`). |
+| `operations` | A fila de operações: o e-mail, a pasta de origem e a de destino, e o estado (`pending`, `done` ou `discarded`). Quando uma operação é feita, a pasta do Outlook do e-mail passa a ser a de destino, para a próxima operação do mesmo e-mail sair dali. |
 | `first_organization` | A primeira organização de cada conta: desde quando, estado (`running`, `paused` ou `finished`), feitos e total. |
 | `email_search` | Índice FTS5 por nome e endereço do remetente e por assunto, sem acento. Ele guarda só os termos; gatilhos em `emails` o mantêm igual à tabela. |
 

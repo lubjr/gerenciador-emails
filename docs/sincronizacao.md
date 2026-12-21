@@ -30,6 +30,21 @@ Antes da primeira rodada, e antes de cada rodada depois dela, `triador_sync::fol
 
 A pasta é lida de novo do começo. Enquanto essa leitura não termina, cada página é gravada com o cursor vencido, então uma rodada cortada no meio recomeça a leitura do começo. No fim, o que o Outlook tinha naquela pasta e não voltou é marcado como fora das pastas acompanhadas, e só então o cursor novo é gravado. Ler de novo não duplica nenhum e-mail.
 
+## Fila de operações
+
+Mover um e-mail no app muda a pasta mostrada na hora e grava a operação na fila, na mesma transação (`triador_store::queue::enqueue_move`). O Outlook recebe depois, pelo executor (`triador_sync::queue::run_queue`), que roda depois de uma rodada que terminou, em ordem, da operação mais antiga para a mais nova.
+
+Para cada movimento, o executor olha onde a última delta viu o e-mail:
+
+- **Na pasta de origem:** manda o movimento e marca a operação como feita pelo app.
+- **Já na pasta de destino**, como quando o app fechou depois de o Outlook mover e antes de marcar: marca como feita, sem mandar de novo. O e-mail é movido uma vez só.
+- **Em outra pasta acompanhada, ou sumido:** a pessoa mexeu no Outlook antes. A operação é descartada e o app mostra a pasta do Outlook (regra P6).
+- **Fora das pastas acompanhadas, sem a delta dizer para onde foi:** o executor pergunta ao Outlook onde o e-mail está, com uma leitura dos detalhes. Se está no destino, a operação foi do app; se não, a pessoa venceu.
+
+Sem conexão ou com novo login, o executor para e a operação fica pendente para a próxima rodada. Um 429 com espera de até 60 segundos é esperado, e o movimento vai de novo, até três vezes; uma espera maior para o executor. Uma recusa que o executor não entende descarta só aquela operação, para não segurar as seguintes.
+
+Operações do mesmo e-mail rodam em ordem, cada uma saindo de onde a anterior deixou. A operação feita fica marcada, para a delta seguinte não tratar o movimento como ação da pessoa (RF05, no M6).
+
 ## Testes
 
 Os testes usam a caixa falsa da crate `sync`, só com e-mails inventados. Ela programa quedas de rede, 429, cursor vencido, e-mail sumido e chamadas que nunca respondem, para simular o app fechando no meio.
