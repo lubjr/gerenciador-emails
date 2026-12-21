@@ -78,7 +78,7 @@ pub async fn delta<T: TokenSource>(connector: &OutlookConnector<T>) -> Line {
         let mut cursor = None;
         loop {
             let page = connector
-                .read_changes(&inbox, cursor.as_ref())
+                .read_changes(&inbox, cursor.as_ref(), None)
                 .await
                 .map_err(|error| error.to_string())?;
             pages += 1;

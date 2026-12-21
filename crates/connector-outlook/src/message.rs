@@ -2,7 +2,9 @@
 //! 14 P8, P9, 15 T4).
 
 use serde::Deserialize;
-use triador_connector_api::{FolderId, MessageId};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use triador_connector_api::{Body, FolderId, MessageDetails, MessageId, Sender};
 use triador_core::sensitive::Sensitive;
 
 use crate::graph::{GraphClient, GraphError, GraphRequest, segment};
@@ -17,54 +19,6 @@ const SIZE_TAG: u32 = 0x0E08;
 const MESSAGE_QUERY: &str = "$select=subject,from,receivedDateTime,bodyPreview,hasAttachments,\
 body,webLink,internetMessageHeaders,parentFolderId\
 &$expand=singleValueExtendedProperties($filter=id%20eq%20'Integer%200x0E08')";
-
-/// What the app keeps of a new message. Everything the person wrote or
-/// received is [`Sensitive`], so it never reaches a log.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MessageDetails {
-    /// The message.
-    pub id: MessageId,
-    /// The folder it is in.
-    pub folder: FolderId,
-    /// The subject.
-    pub subject: Sensitive<String>,
-    /// The sender's name and address, when there is a sender.
-    pub from: Sensitive<Option<Sender>>,
-    /// When it arrived, as Graph sends it (ISO 8601 in UTC).
-    pub received_at: String,
-    /// The start of the body, as Graph cuts it.
-    pub preview: Sensitive<String>,
-    /// Whether it has attachments.
-    pub has_attachments: bool,
-    /// The whole body.
-    pub body: Sensitive<Body>,
-    /// The link that opens it in Outlook on the web (P8).
-    pub web_link: Sensitive<String>,
-    /// Its size in bytes, when Graph gives it (P9).
-    pub size: Option<u64>,
-    /// The `List-Unsubscribe` header, when there is one.
-    pub list_unsubscribe: Sensitive<Option<String>>,
-    /// Every `Authentication-Results` header, in order.
-    pub authentication_results: Sensitive<Vec<String>>,
-}
-
-/// Who sent a message.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sender {
-    /// The display name, which can be empty.
-    pub name: String,
-    /// The email address.
-    pub address: String,
-}
-
-/// A message body.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Body {
-    /// `true` for HTML, `false` for plain text.
-    pub is_html: bool,
-    /// The body as Graph sent it.
-    pub content: String,
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +108,8 @@ fn is_size(id: &str) -> bool {
 fn details(value: serde_json::Value) -> Result<MessageDetails, GraphError> {
     let answer: Answer =
         serde_json::from_value(value).map_err(|_| GraphError::BadAnswer("not a message".into()))?;
+    let received_at = OffsetDateTime::parse(&answer.received_date_time, &Rfc3339)
+        .map_err(|_| GraphError::BadAnswer("a message with an unreadable arrival date".into()))?;
     let headers = |name: &str| {
         answer
             .internet_message_headers
@@ -177,7 +133,7 @@ fn details(value: serde_json::Value) -> Result<MessageDetails, GraphError> {
             name: from.email_address.name,
             address: from.email_address.address,
         })),
-        received_at: answer.received_date_time,
+        received_at,
         preview: Sensitive::new(answer.body_preview),
         has_attachments: answer.has_attachments,
         body: Sensitive::new(Body {

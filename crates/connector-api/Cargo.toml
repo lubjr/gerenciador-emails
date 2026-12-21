@@ -13,3 +13,7 @@ permanent-delete = []
 
 [lints]
 workspace = true
+
+[dependencies]
+time = "0.3.55"
+triador-core = { path = "../core" }

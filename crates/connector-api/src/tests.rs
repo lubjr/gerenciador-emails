@@ -52,6 +52,7 @@ impl MailConnector for InMemoryConnector {
         &self,
         folder: &FolderId,
         _cursor: Option<&DeltaCursor>,
+        _since: Option<OffsetDateTime>,
     ) -> ConnectorResult<DeltaPage> {
         let mailbox = self.mailbox.lock().unwrap();
         let mut present: Vec<_> = mailbox
@@ -72,6 +73,32 @@ impl MailConnector for InMemoryConnector {
             cursor: DeltaCursor::new("done"),
             has_more: false,
         })
+    }
+
+    async fn read_details(
+        &self,
+        messages: &[MessageId],
+    ) -> ConnectorResult<Vec<ConnectorResult<MessageDetails>>> {
+        let mailbox = self.mailbox.lock().unwrap();
+        Ok(messages
+            .iter()
+            .map(|id| {
+                let folder = mailbox.messages.get(id).ok_or(ConnectorError::NotFound)?;
+                Ok(invented_details(id, folder))
+            })
+            .collect())
+    }
+
+    async fn system_folder(&self, folder: SystemFolder) -> ConnectorResult<FolderId> {
+        Ok(FolderId::new(match folder {
+            SystemFolder::Inbox => "inbox",
+            SystemFolder::DeletedItems => "deleteditems",
+        }))
+    }
+
+    async fn count_since(&self, folder: &FolderId, _since: OffsetDateTime) -> ConnectorResult<u64> {
+        let mailbox = self.mailbox.lock().unwrap();
+        Ok(mailbox.messages.values().filter(|at| *at == folder).count() as u64)
     }
 
     async fn ensure_folder(&self, name: &str) -> ConnectorResult<FolderId> {
@@ -109,6 +136,31 @@ impl MailConnector for InMemoryConnector {
             Some(_) => Ok(()),
             None => Err(ConnectorError::NotFound),
         }
+    }
+}
+
+fn invented_details(id: &MessageId, folder: &FolderId) -> MessageDetails {
+    MessageDetails {
+        id: id.clone(),
+        folder: folder.clone(),
+        subject: "Assunto inventado".to_owned().into(),
+        from: Some(Sender {
+            name: "Remetente".into(),
+            address: "remetente@exemplo.com.br".into(),
+        })
+        .into(),
+        received_at: OffsetDateTime::UNIX_EPOCH,
+        preview: "Começo inventado".to_owned().into(),
+        has_attachments: false,
+        body: Body {
+            is_html: false,
+            content: "Corpo inventado".into(),
+        }
+        .into(),
+        web_link: "https://exemplo.invalid/".to_owned().into(),
+        size: Some(10),
+        list_unsubscribe: None.into(),
+        authentication_results: Vec::new().into(),
     }
 }
 
@@ -174,9 +226,37 @@ fn reading_changes_does_not_change_the_mailbox() {
     let connector = InMemoryConnector::with_message("m1", "inbox");
     let inbox = FolderId::new("inbox");
 
-    let first = block_on(connector.read_changes(&inbox, None)).unwrap();
-    let again = block_on(connector.read_changes(&inbox, Some(&first.cursor))).unwrap();
+    let first = block_on(connector.read_changes(&inbox, None, None)).unwrap();
+    let again = block_on(connector.read_changes(&inbox, Some(&first.cursor), None)).unwrap();
 
     assert_eq!(first.changes, again.changes);
     assert!(!first.has_more);
+}
+
+#[test]
+fn details_come_in_order_with_a_gone_message_in_its_place() {
+    let connector = InMemoryConnector::with_message("m1", "inbox");
+    let asked = [MessageId::new("m1"), MessageId::new("gone")];
+
+    let details = block_on(connector.read_details(&asked)).unwrap();
+
+    assert_eq!(details.len(), 2);
+    assert_eq!(details[0].as_ref().unwrap().id, asked[0]);
+    assert_eq!(details[1], Err(ConnectorError::NotFound));
+}
+
+#[test]
+fn details_never_show_the_message_in_debug_output() {
+    let details = invented_details(&MessageId::new("m1"), &FolderId::new("inbox"));
+    let printed = format!("{details:?}");
+    for text in [
+        "Assunto",
+        "Remetente",
+        "remetente@",
+        "Corpo",
+        "Começo",
+        "exemplo.invalid",
+    ] {
+        assert!(!printed.contains(text), "{text}");
+    }
 }
