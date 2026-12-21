@@ -897,3 +897,40 @@ async fn no_message_asked_means_no_call() {
 
     assert!(details.is_empty());
 }
+
+#[tokio::test]
+async fn a_folder_answers_where_it_is() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders/folder-1"))
+        .and(query_param("$select", "parentFolderId"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "parentFolderId": "folder-root" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let parent = connector(&server)
+        .folder_parent(&FolderId::new("folder-1"))
+        .await
+        .unwrap();
+
+    assert_eq!(parent.as_str(), "folder-root");
+}
+
+#[tokio::test]
+async fn a_folder_that_no_longer_exists_is_not_found() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders/folder-gone"))
+        .respond_with(graph_error(404, "ErrorItemNotFound"))
+        .mount(&server)
+        .await;
+
+    let result = connector(&server)
+        .folder_parent(&FolderId::new("folder-gone"))
+        .await;
+
+    assert_eq!(result, Err(ConnectorError::NotFound));
+}

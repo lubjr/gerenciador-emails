@@ -111,6 +111,15 @@ impl MailConnector for InMemoryConnector {
             .clone())
     }
 
+    async fn folder_parent(&self, folder: &FolderId) -> ConnectorResult<FolderId> {
+        let mailbox = self.mailbox.lock().unwrap();
+        if mailbox.folders.values().any(|id| id == folder) {
+            Ok(FolderId::new("root"))
+        } else {
+            Err(ConnectorError::NotFound)
+        }
+    }
+
     async fn move_message(
         &self,
         message: &MessageId,

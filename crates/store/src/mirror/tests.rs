@@ -549,3 +549,60 @@ fn a_read_again_marks_only_what_did_not_come_back_since_its_date() {
         Some(provider(FolderRole::Inbox))
     );
 }
+
+#[test]
+fn a_new_folder_for_a_role_starts_that_folder_over() {
+    let mut mailbox = mailbox();
+    let arrival = page(
+        FolderRole::Dangerous,
+        vec![email("m1", FolderRole::Dangerous, 0)],
+        vec![],
+        "dangerous-1",
+    );
+    apply_page(&mut mailbox.connection, mailbox.account, &arrival).unwrap();
+
+    save_folder(
+        &mailbox.connection,
+        mailbox.account,
+        FolderRole::Dangerous,
+        &FolderId::new("f-dangerous-again"),
+    )
+    .unwrap();
+
+    assert_eq!(
+        folder(&mailbox.connection, mailbox.account, FolderRole::Dangerous).unwrap(),
+        Some(FolderId::new("f-dangerous-again"))
+    );
+    assert_eq!(
+        cursor(&mailbox.connection, mailbox.account, FolderRole::Dangerous).unwrap(),
+        None
+    );
+    assert_eq!(shown(&mailbox, "m1"), (FolderRole::Dangerous, true));
+    assert_eq!(count(&mailbox, FolderRole::Dangerous), 0);
+}
+
+#[test]
+fn saving_the_same_folder_again_changes_nothing() {
+    let mut mailbox = mailbox();
+    let arrival = page(
+        FolderRole::Inbox,
+        vec![email("m1", FolderRole::Inbox, 0)],
+        vec![],
+        "inbox-1",
+    );
+    apply_page(&mut mailbox.connection, mailbox.account, &arrival).unwrap();
+
+    save_folder(
+        &mailbox.connection,
+        mailbox.account,
+        FolderRole::Inbox,
+        &provider(FolderRole::Inbox),
+    )
+    .unwrap();
+
+    assert_eq!(
+        cursor(&mailbox.connection, mailbox.account, FolderRole::Inbox).unwrap(),
+        Some(DeltaCursor::new("inbox-1"))
+    );
+    assert_eq!(shown(&mailbox, "m1"), (FolderRole::Inbox, false));
+}

@@ -2,6 +2,15 @@
 
 A rodada de sincronização (`triador_sync::round::sync_folders`) lê por delta cada pasta acompanhada (Caixa de Entrada, as três pastas do app e Itens Excluídos) e grava o que mudou no espelho do banco. O banco termina como a caixa está.
 
+## Pastas
+
+Antes da primeira rodada, e antes de cada rodada depois dela, `triador_sync::folders::prepare_folders` confere as pastas acompanhadas:
+
+- Grava o ID da Caixa de Entrada e dos Itens Excluídos.
+- Acha ou cria na raiz da caixa as três pastas do app, com os nomes da configuração (`FolderNames`; o padrão é Vale uma olhada, Promoções e avisos e Perigosos). Rodar de novo não cria outra.
+- Segue cada pasta pelo ID: se a pessoa renomeia, o app continua com ela e não cria outra.
+- Se a pasta sumiu, ou a pessoa apagou e ela foi para os Itens Excluídos, o app cria de novo pelo nome da configuração. A pasta nova é lida do começo, e os e-mails da antiga ficam marcados como fora das pastas acompanhadas.
+
 ## Como uma rodada anda
 
 - Cada pasta é lida a partir do cursor guardado. Sem cursor, a primeira leitura pode ser limitada por uma data, como os 30 dias da primeira organização.
