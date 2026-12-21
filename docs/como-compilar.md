@@ -59,6 +59,8 @@ Para medir o app no Windows (tempo até a janela e memória privada em uso, do a
 ./scripts/medir-app.ps1 -Exe target/release/triador-app.exe
 ```
 
+Antes de rodar, feche pelo "Sair" qualquer cópia aberta do app (o instalador abre uma no fim): o script recusa rodar com outra cópia aberta, porque ela divide o WebView2 com a medida.
+
 O CI roda o mesmo script no job "Installer (Windows)" e deixa a tabela no artefato `medidas-app`.
 
 ## Estrutura
