@@ -123,3 +123,33 @@ fn the_key_literal_is_hex_only() {
     assert!(literal.starts_with("x'") && literal.ends_with('\''));
     assert!(literal[2..66].chars().all(|c| c.is_ascii_hexdigit()));
 }
+
+#[test]
+fn every_connection_has_the_eight_megabyte_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    for key in [None, Some(key(7))] {
+        let connection = open(&dir.path().join("db"), key.as_ref()).unwrap();
+        let size: i64 = connection
+            .query_row("PRAGMA cache_size", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(size, -8192);
+        drop(connection);
+        fs::remove_file(dir.path().join("db")).unwrap();
+    }
+}
+
+#[test]
+fn sqlcipher_logging_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let connection = open(&dir.path().join("db"), Some(&key(7))).unwrap();
+    let level: String = connection
+        .query_row("PRAGMA cipher_log_level", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(level, "NONE");
+}
+
+#[test]
+fn the_key_is_zeroed_when_dropped() {
+    fn zeroes_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    zeroes_on_drop::<DatabaseKey>();
+}

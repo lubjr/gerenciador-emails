@@ -1,9 +1,11 @@
 //! SQLite storage, migrations and FTS5 search.
 //!
 //! The database file is encrypted with SQLCipher (Arq 8). The key is a
-//! random 256-bit value made at installation and kept in the Windows
-//! credential vault; this crate only receives it.
+//! random 256-bit value made on the first start and kept in the Windows
+//! credential vault.
 
 mod cipher;
+mod vault;
 
-pub use cipher::{DatabaseKey, StoreError, open};
+pub use cipher::{CACHE_SIZE_KIB, DatabaseKey, StoreError, open};
+pub use vault::{KeyVault, database_path, open_with_vault};

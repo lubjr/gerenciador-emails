@@ -4132,8 +4132,13 @@ dependencies = [
 name = "triador-store"
 version = "0.0.1"
 dependencies = [
+ "dirs",
+ "getrandom 0.4.4",
+ "keyring-core",
  "rusqlite",
  "tempfile",
+ "windows-native-keyring-store",
+ "zeroize",
 ]
 
 [[package]]
