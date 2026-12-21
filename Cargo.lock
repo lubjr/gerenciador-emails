@@ -4153,6 +4153,10 @@ dependencies = [
 [[package]]
 name = "triador-sync"
 version = "0.1.0"
+dependencies = [
+ "triador-connector-api",
+ "triador-core",
+]
 
 [[package]]
 name = "try-lock"
