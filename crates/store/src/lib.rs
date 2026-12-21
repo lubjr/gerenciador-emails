@@ -6,6 +6,7 @@
 
 mod cipher;
 mod migrations;
+pub mod mirror;
 mod vault;
 
 pub use cipher::{CACHE_SIZE_KIB, DatabaseKey, StoreError, open};

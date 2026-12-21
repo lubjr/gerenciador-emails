@@ -4141,7 +4141,11 @@ dependencies = [
  "getrandom 0.4.4",
  "keyring-core",
  "rusqlite",
+ "serde_json",
  "tempfile",
+ "time",
+ "triador-connector-api",
+ "triador-core",
  "windows-native-keyring-store",
  "zeroize",
 ]

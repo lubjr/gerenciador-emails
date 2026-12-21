@@ -29,6 +29,16 @@ O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (
 | `first_organization` | A primeira organização de cada conta: desde quando, estado (`running`, `paused` ou `finished`), feitos e total. |
 | `email_search` | Índice FTS5 por nome e endereço do remetente e por assunto, sem acento. Ele guarda só os termos; gatilhos em `emails` o mantêm igual à tabela. |
 
+## Gravação do espelho
+
+O módulo `triador_store::mirror` grava cada página da leitura incremental de uma pasta numa transação só, com o cursor dela. Se algo falhar no meio, nem os e-mails nem o cursor ficam, e a próxima rodada lê a mesma página de novo. Gravar a mesma página duas vezes dá o mesmo banco.
+
+- E-mail novo entra com o corpo. E-mail que já existe não é duplicado.
+- E-mail que sai de uma pasta acompanhada fica marcado como fora delas, até a leitura de outra pasta mostrar ele lá. A ordem das páginas não importa.
+- A pessoa pode mover um e-mail entre a leitura incremental e a leitura dos detalhes. Se os detalhes chegam com uma pasta que o app não acompanha, o e-mail entra na pasta da página, marcado como fora, e a página não falha. O mesmo vale para uma mudança que leva um e-mail conhecido a uma pasta não acompanhada. Só a pasta da própria página precisa ser acompanhada; se não for, a página falha com `UnknownFolder`.
+- A pasta mostrada segue a do Outlook, menos quando há operação pendente na fila para aquele e-mail.
+- Leituras: se um ID já é conhecido, a contagem por pasta e a lista de uma pasta em páginas, da mais nova para a mais antiga.
+
 As duas pastas de cada e-mail seguem a decisão do tech lead para o M2: a fila de operações muda a pasta mostrada na hora, e só a leitura incremental muda a pasta do Outlook.
 
 Classificações, regras e correções entram no marco que as usa.

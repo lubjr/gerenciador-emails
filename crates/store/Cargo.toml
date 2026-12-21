@@ -16,6 +16,10 @@ keyring-core = "1.1.0"
 # SQLCipher compilado junto, com o OpenSSL embutido só para ele (Arq 15, T3).
 # O resto do app segue com rustls.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
+serde_json = "1.0.157"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+triador-connector-api = { path = "../connector-api" }
+triador-core = { path = "../core" }
 zeroize = "1.9.2"
 
 [target.'cfg(windows)'.dependencies]

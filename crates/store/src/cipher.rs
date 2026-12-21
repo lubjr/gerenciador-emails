@@ -76,6 +76,14 @@ pub enum StoreError {
     Io(std::io::Error),
     /// The database was written by a newer version of the app.
     NewerSchema,
+    /// A page names a folder the database does not follow.
+    UnknownFolder,
+    /// A date could not be written or read back.
+    BadDate,
+    /// A size too large to keep.
+    BadSize,
+    /// Headers that could not be kept.
+    BadHeaders,
     /// Any other SQLite failure.
     Sqlite(rusqlite::Error),
 }
@@ -94,6 +102,10 @@ impl fmt::Display for StoreError {
             Self::NoDataDir => f.write_str("there is no local data folder for the app"),
             Self::Io(error) => write!(f, "the database folder could not be made: {error}"),
             Self::NewerSchema => f.write_str("the database was made by a newer version of the app"),
+            Self::UnknownFolder => f.write_str("the page names a folder the app does not follow"),
+            Self::BadDate => f.write_str("a date could not be kept"),
+            Self::BadSize => f.write_str("a message size is too large to keep"),
+            Self::BadHeaders => f.write_str("a message's headers could not be kept"),
             Self::Sqlite(error) => write!(f, "database error: {error}"),
         }
     }
@@ -110,7 +122,11 @@ impl std::error::Error for StoreError {
             | Self::KeyMissing
             | Self::BadKey
             | Self::NoDataDir
-            | Self::NewerSchema => None,
+            | Self::NewerSchema
+            | Self::UnknownFolder
+            | Self::BadDate
+            | Self::BadSize
+            | Self::BadHeaders => None,
             Self::Random(_) => None,
         }
     }
