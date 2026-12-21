@@ -14,6 +14,7 @@ use rusqlite::Connection;
 use zeroize::Zeroizing;
 
 use crate::cipher::{DatabaseKey, StoreError, open};
+use crate::migrations::migrate;
 
 const SERVICE: &str = "io.github.lubjr.triador";
 const ACCOUNT: &str = "database-key";
@@ -84,7 +85,8 @@ pub fn database_path() -> Result<PathBuf, StoreError> {
     Ok(base.join(APP_FOLDER).join(FILE_NAME))
 }
 
-/// Opens the encrypted database at `path` with the key from the vault.
+/// Opens the encrypted database at `path` with the key from the vault and
+/// brings it to the latest schema.
 ///
 /// On the first start there is neither file nor key: a new key is made,
 /// saved in the vault, and only then is the file created, so a file never
@@ -104,7 +106,9 @@ pub fn open_with_vault(path: &Path, vault: &KeyVault) -> Result<Connection, Stor
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(StoreError::Io)?;
     }
-    open(path, Some(&key))
+    let mut connection = open(path, Some(&key))?;
+    migrate(&mut connection)?;
+    Ok(connection)
 }
 
 #[cfg(test)]

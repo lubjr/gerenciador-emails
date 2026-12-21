@@ -29,8 +29,8 @@ fn the_first_start_makes_a_key_and_the_next_ones_reuse_it() {
     let connection = open_with_vault(&path, &KeyVault::new(&store).unwrap()).unwrap();
     connection
         .execute_batch(
-            "CREATE TABLE emails (subject TEXT);
-             INSERT INTO emails VALUES ('Aviso de teste');",
+            "CREATE TABLE notes (text TEXT);
+             INSERT INTO notes VALUES ('Aviso de teste');",
         )
         .unwrap();
     drop(connection);
@@ -38,10 +38,10 @@ fn the_first_start_makes_a_key_and_the_next_ones_reuse_it() {
     assert_eq!(first.len(), 32);
 
     let connection = open_with_vault(&path, &KeyVault::new(&store).unwrap()).unwrap();
-    let subject: String = connection
-        .query_row("SELECT subject FROM emails", [], |row| row.get(0))
+    let text: String = connection
+        .query_row("SELECT text FROM notes", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(subject, "Aviso de teste");
+    assert_eq!(text, "Aviso de teste");
     assert_eq!(saved_secret(&store), Some(first));
 }
 
@@ -61,7 +61,7 @@ fn a_database_without_its_key_is_refused_and_left_intact() {
     let first = store();
     open_with_vault(&path, &KeyVault::new(&first).unwrap())
         .unwrap()
-        .execute_batch("CREATE TABLE emails (subject TEXT);")
+        .execute_batch("CREATE TABLE notes (text TEXT);")
         .unwrap();
     let before = fs::read(&path).unwrap();
 
@@ -104,4 +104,18 @@ fn errors_never_show_the_key() {
     for message in messages {
         assert!(!message.contains("x'"));
     }
+}
+
+#[test]
+fn the_app_database_opens_at_the_latest_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let connection = open_with_vault(
+        &dir.path().join(FILE_NAME),
+        &KeyVault::new(&store()).unwrap(),
+    )
+    .unwrap();
+    let version: u32 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, crate::SCHEMA_VERSION);
 }

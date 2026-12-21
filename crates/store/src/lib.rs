@@ -5,7 +5,9 @@
 //! credential vault.
 
 mod cipher;
+mod migrations;
 mod vault;
 
 pub use cipher::{CACHE_SIZE_KIB, DatabaseKey, StoreError, open};
+pub use migrations::{SCHEMA_VERSION, migrate};
 pub use vault::{KeyVault, database_path, open_with_vault};
