@@ -206,6 +206,24 @@ impl<T: TokenSource> OutlookConnector<T> {
             .map(|folder| FolderId::new(folder.id)))
     }
 
+    /// The folder that holds `folder`. A folder that no longer exists
+    /// answers [`ConnectorError::NotFound`].
+    pub async fn folder_parent(&self, folder: &FolderId) -> ConnectorResult<FolderId> {
+        let token = self.token().await?;
+        let lookup = GraphRequest::get(format!(
+            "me/mailFolders/{}?$select=parentFolderId",
+            segment(folder.as_str())
+        ));
+        let answer = self
+            .graph
+            .send(&token, &lookup)
+            .await
+            .map_err(connector_error)?;
+        let location: Location = serde_json::from_value(answer)
+            .map_err(|_| ConnectorError::Unexpected("a folder without its parent".into()))?;
+        Ok(FolderId::new(location.parent_folder_id))
+    }
+
     /// Moves `message` to `folder`, after checking where it is: a repeat
     /// answers [`MoveOutcome::AlreadyThere`] and sends no move.
     ///
@@ -437,6 +455,10 @@ impl<T: TokenSource> MailConnector for OutlookConnector<T> {
 
     async fn ensure_folder(&self, name: &str) -> ConnectorResult<FolderId> {
         OutlookConnector::ensure_folder(self, name).await
+    }
+
+    async fn folder_parent(&self, folder: &FolderId) -> ConnectorResult<FolderId> {
+        OutlookConnector::folder_parent(self, folder).await
     }
 
     async fn move_message(

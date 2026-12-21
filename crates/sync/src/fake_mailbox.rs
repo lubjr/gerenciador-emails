@@ -15,6 +15,7 @@ use triador_connector_api::{
 };
 use triador_core::sensitive::Sensitive;
 
+const ROOT: &str = "fake-root";
 const INBOX: &str = "fake-inbox";
 const DELETED_ITEMS: &str = "fake-deleteditems";
 
@@ -26,6 +27,7 @@ pub(crate) struct Calls {
     pub(crate) system_folder: usize,
     pub(crate) count_since: usize,
     pub(crate) ensure_folder: usize,
+    pub(crate) folder_parent: usize,
     pub(crate) move_message: usize,
     pub(crate) delete_permanently: usize,
 }
@@ -38,6 +40,7 @@ impl Calls {
             + self.system_folder
             + self.count_since
             + self.ensure_folder
+            + self.folder_parent
             + self.move_message
             + self.delete_permanently
     }
@@ -50,8 +53,9 @@ pub(crate) struct FakeMailbox {
 
 struct State {
     page_size: usize,
-    /// Folder IDs by name, the two system folders included.
-    folders: HashMap<String, FolderId>,
+    /// Every folder, the two system folders included.
+    folders: HashMap<FolderId, Folder>,
+    folders_made: usize,
     messages: HashMap<MessageId, MessageDetails>,
     /// Each folder's changes, in order, numbered by `sequence`.
     logs: HashMap<FolderId, Vec<Logged>>,
@@ -68,6 +72,13 @@ struct State {
     stall_at: Option<usize>,
     /// Emails whose details always fail, each with its error.
     broken_details: HashMap<MessageId, ConnectorError>,
+}
+
+struct Folder {
+    name: String,
+    /// The folder that holds it: the top of the mailbox, or Deleted Items
+    /// once the person deletes it.
+    parent: FolderId,
 }
 
 struct Logged {
@@ -98,18 +109,20 @@ enum Read {
 
 impl Default for FakeMailbox {
     fn default() -> Self {
+        let top = |name: &str| Folder {
+            name: name.to_owned(),
+            parent: FolderId::new(ROOT),
+        };
         let folders = HashMap::from([
-            ("Inbox".to_owned(), FolderId::new(INBOX)),
-            ("Deleted Items".to_owned(), FolderId::new(DELETED_ITEMS)),
+            (FolderId::new(INBOX), top("Inbox")),
+            (FolderId::new(DELETED_ITEMS), top("Deleted Items")),
         ]);
-        let logs = folders
-            .values()
-            .map(|id| (id.clone(), Vec::new()))
-            .collect();
+        let logs = folders.keys().map(|id| (id.clone(), Vec::new())).collect();
         Self {
             state: Mutex::new(State {
                 page_size: 10,
                 folders,
+                folders_made: 0,
                 messages: HashMap::new(),
                 logs,
                 sequence: 0,
@@ -161,11 +174,51 @@ impl FakeMailbox {
         self.lock().folder(name)
     }
 
+    /// The person renames a folder. It keeps its ID.
+    pub(crate) fn rename_folder(&self, id: &FolderId, name: &str) {
+        let mut state = self.lock();
+        let folder = state.folders.get_mut(id).expect("the folder exists");
+        folder.name = name.to_owned();
+    }
+
+    /// The person deletes a folder in Outlook, which moves it into Deleted
+    /// Items with its emails. It keeps its ID.
+    pub(crate) fn delete_folder(&self, id: &FolderId) {
+        let mut state = self.lock();
+        let folder = state.folders.get_mut(id).expect("the folder exists");
+        folder.parent = FolderId::new(DELETED_ITEMS);
+    }
+
+    /// The folder and its emails are gone for good, as after emptying
+    /// Deleted Items.
+    pub(crate) fn purge_folder(&self, id: &FolderId) {
+        let mut state = self.lock();
+        state.folders.remove(id).expect("the folder exists");
+        let inside: Vec<MessageId> = state
+            .messages
+            .values()
+            .filter(|email| &email.folder == id)
+            .map(|email| email.id.clone())
+            .collect();
+        for email in inside {
+            state.messages.remove(&email);
+        }
+    }
+
+    /// How many folders called `name` the top of the mailbox has.
+    pub(crate) fn folders_named(&self, name: &str) -> usize {
+        self.lock()
+            .folders
+            .values()
+            .filter(|folder| folder.parent.as_str() == ROOT && folder.name == name)
+            .count()
+    }
+
     /// A new email arrives in its folder.
     pub(crate) fn deliver(&self, email: MessageDetails) {
         let mut state = self.lock();
         assert!(
-            state.logs.contains_key(&email.folder),
+            state.folders.contains_key(&email.folder),
             "the email's folder exists in the mailbox"
         );
         assert!(
@@ -181,7 +234,7 @@ impl FakeMailbox {
     /// The person moves an email in Outlook, without counting a call.
     pub(crate) fn move_by_person(&self, id: &MessageId, folder: &FolderId) {
         let mut state = self.lock();
-        assert!(state.logs.contains_key(folder), "the folder exists");
+        assert!(state.folders.contains_key(folder), "the folder exists");
         state.move_to(id, folder).expect("the email exists");
     }
 
@@ -276,12 +329,22 @@ impl State {
         }
     }
 
+    /// The folder called `name` at the top of the mailbox, made when there
+    /// is none. Names match without regard to case, as in Outlook.
     fn folder(&mut self, name: &str) -> FolderId {
-        if let Some(id) = self.folders.get(name) {
+        let found = self.folders.iter().find(|(_, folder)| {
+            folder.parent.as_str() == ROOT && folder.name.eq_ignore_ascii_case(name)
+        });
+        if let Some((id, _)) = found {
             return id.clone();
         }
-        let id = FolderId::new(format!("fake-folder-{}", self.folders.len() + 1));
-        self.folders.insert(name.to_owned(), id.clone());
+        self.folders_made += 1;
+        let id = FolderId::new(format!("fake-folder-{}", self.folders_made));
+        let folder = Folder {
+            name: name.to_owned(),
+            parent: FolderId::new(ROOT),
+        };
+        self.folders.insert(id.clone(), folder);
         self.logs.insert(id.clone(), Vec::new());
         id
     }
@@ -427,7 +490,7 @@ impl MailConnector for FakeMailbox {
     ) -> ConnectorResult<DeltaPage> {
         self.begin(|calls| &mut calls.read_changes).await?;
         let mut state = self.lock();
-        if !state.logs.contains_key(folder) {
+        if !state.folders.contains_key(folder) {
             return Err(ConnectorError::NotFound);
         }
         let read = match cursor {
@@ -482,7 +545,7 @@ impl MailConnector for FakeMailbox {
     async fn count_since(&self, folder: &FolderId, since: OffsetDateTime) -> ConnectorResult<u64> {
         self.begin(|calls| &mut calls.count_since).await?;
         let state = self.lock();
-        if !state.logs.contains_key(folder) {
+        if !state.folders.contains_key(folder) {
             return Err(ConnectorError::NotFound);
         }
         let count = state
@@ -506,10 +569,20 @@ impl MailConnector for FakeMailbox {
     ) -> ConnectorResult<MoveOutcome> {
         self.begin(|calls| &mut calls.move_message).await?;
         let mut state = self.lock();
-        if !state.logs.contains_key(folder) {
+        if !state.folders.contains_key(folder) {
             return Err(ConnectorError::NotFound);
         }
         state.move_to(message, folder)
+    }
+
+    async fn folder_parent(&self, folder: &FolderId) -> ConnectorResult<FolderId> {
+        self.begin(|calls| &mut calls.folder_parent).await?;
+        let state = self.lock();
+        state
+            .folders
+            .get(folder)
+            .map(|folder| folder.parent.clone())
+            .ok_or(ConnectorError::NotFound)
     }
 
     #[cfg(feature = "permanent-delete")]

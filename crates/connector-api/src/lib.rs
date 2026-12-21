@@ -81,6 +81,18 @@ pub trait MailConnector {
     /// repeat returns the same folder and never creates a second one.
     fn ensure_folder(&self, name: &str) -> impl Future<Output = ConnectorResult<FolderId>> + Send;
 
+    /// The folder that holds `folder`: the top of the mailbox for one made
+    /// by [`MailConnector::ensure_folder`], or Deleted Items for one the
+    /// person deleted. A folder that no longer exists answers
+    /// [`ConnectorError::NotFound`]. The folder keeps its ID when the person
+    /// renames it, so this still finds it.
+    ///
+    /// Repeatable with no side effect: it only reads.
+    fn folder_parent(
+        &self,
+        folder: &FolderId,
+    ) -> impl Future<Output = ConnectorResult<FolderId>> + Send;
+
     /// Moves `message` to `folder`.
     ///
     /// Repeatable with no side effect: it checks where the message is first,

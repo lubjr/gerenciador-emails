@@ -149,19 +149,48 @@ pub fn ensure_account(
     Ok(AccountId(id))
 }
 
-/// Records the provider's ID of the folder with `role`, replacing the one
-/// before (a folder the person deleted and the app made again).
+/// Records the provider's ID of the folder with `role`.
+///
+/// A new ID for the role, as when the person deleted the folder and the
+/// app made it again, starts that folder over: its cursor is dropped, so
+/// the next round reads the new folder from the start, and the emails the
+/// provider had in the old one are marked as outside the followed folders.
 pub fn save_folder(
     connection: &Connection,
     account: AccountId,
     role: FolderRole,
     provider_id: &FolderId,
 ) -> Result<(), StoreError> {
-    connection.execute(
-        "INSERT INTO folders (account_id, role, provider_id) VALUES (?1, ?2, ?3)
-         ON CONFLICT (account_id, role) DO UPDATE SET provider_id = excluded.provider_id",
-        params![account.0, role.code(), provider_id.as_str()],
-    )?;
+    let transaction = connection.unchecked_transaction()?;
+    let before: Option<(i64, String)> = transaction
+        .query_row(
+            "SELECT id, provider_id FROM folders WHERE account_id = ?1 AND role = ?2",
+            params![account.0, role.code()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match before {
+        None => {
+            transaction.execute(
+                "INSERT INTO folders (account_id, role, provider_id) VALUES (?1, ?2, ?3)",
+                params![account.0, role.code(), provider_id.as_str()],
+            )?;
+        }
+        Some((_, old)) if old == provider_id.as_str() => {}
+        Some((row, _)) => {
+            transaction.execute(
+                "UPDATE folders SET provider_id = ?2 WHERE id = ?1",
+                params![row, provider_id.as_str()],
+            )?;
+            transaction.execute("DELETE FROM delta_state WHERE folder_id = ?1", [row])?;
+            transaction.execute(
+                "UPDATE emails SET outside_tracked = 1
+                 WHERE outlook_folder_id = ?1 AND outside_tracked = 0",
+                [row],
+            )?;
+        }
+    }
+    transaction.commit()?;
     Ok(())
 }
 
