@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Once;
 
 use rusqlite::Connection;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -115,6 +116,29 @@ impl From<rusqlite::Error> for StoreError {
     }
 }
 
+/// SQLCipher's log settings are global to the process. On its first
+/// connection it points the log at stderr with level WARN, and turning that
+/// off from one connection while another thread is writing a log line
+/// leaves that thread writing to a closed target, which aborts the process
+/// on Windows. So the log is turned off once, before any other connection
+/// of this crate exists: every caller of [`open`] waits here first.
+///
+/// Only the first call can fail. If it does, it returns the error and the
+/// later calls return `Ok` with the log still on: SQLCipher then writes its
+/// warnings to stderr again, which is noisy but harmless.
+fn quiet_sqlcipher() -> Result<(), StoreError> {
+    static QUIET: Once = Once::new();
+    let mut result = Ok(());
+    QUIET.call_once(|| {
+        result = Connection::open_in_memory()
+            .and_then(|connection| {
+                connection.execute_batch("PRAGMA cipher_log = off; PRAGMA cipher_log_level = NONE;")
+            })
+            .map_err(StoreError::from);
+    });
+    result
+}
+
 /// Opens (or creates) the database at `path`.
 ///
 /// With a key, the file is encrypted with SQLCipher. Without one, it is a
@@ -122,13 +146,12 @@ impl From<rusqlite::Error> for StoreError {
 /// key is checked at once, by reading the schema, so a wrong key fails here
 /// and not on the first query.
 ///
-/// Every connection gets the 8 MB page cache and SQLCipher's own log turned
-/// off: by default it writes warnings to stderr, a wrong key included.
+/// Every connection gets the 8 MB page cache, and SQLCipher's own log is
+/// off before the first one opens: by default it writes warnings to stderr,
+/// a wrong key included.
 pub fn open(path: &Path, key: Option<&DatabaseKey>) -> Result<Connection, StoreError> {
+    quiet_sqlcipher()?;
     let connection = Connection::open(path)?;
-    // The log settings are global in SQLCipher, and setting them before the
-    // key keeps a wrong key from printing anything.
-    connection.execute_batch("PRAGMA cipher_log = off; PRAGMA cipher_log_level = NONE;")?;
     if let Some(key) = key {
         // The key has to come before anything reads the file. It is a hex
         // literal, so nothing in it can end the string early.
