@@ -6,8 +6,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 use url::Url;
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::*;
@@ -124,11 +125,11 @@ async fn first_read_follows_every_page_to_the_delta_link() {
         .await;
     let graph = client(&server);
 
-    let first = read_changes(&graph, &token(), &inbox(), None)
+    let first = read_changes(&graph, &token(), &inbox(), None, None)
         .await
         .unwrap();
     assert!(first.has_more);
-    let second = read_changes(&graph, &token(), &inbox(), Some(&first.cursor))
+    let second = read_changes(&graph, &token(), &inbox(), Some(&first.cursor), None)
         .await
         .unwrap();
 
@@ -170,12 +171,16 @@ async fn next_read_brings_only_what_changed_and_reads_only_the_new_message() {
         .map(MessageId::new)
         .into();
 
-    let read =
-        read_changes_and_new_messages(&client(&server), &token(), &inbox(), Some(&cursor), |id| {
-            known.contains(id)
-        })
-        .await
-        .unwrap();
+    let read = read_changes_and_new_messages(
+        &client(&server),
+        &token(),
+        &inbox(),
+        Some(&cursor),
+        None,
+        |id| known.contains(id),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         read.page.changes,
@@ -203,6 +208,10 @@ async fn next_read_brings_only_what_changed_and_reads_only_the_new_message() {
         Some("<https://example.com/sair>, <mailto:sair@example.com>")
     );
     assert_eq!(details.authentication_results.expose().len(), 2);
+    assert_eq!(
+        details.received_at,
+        OffsetDateTime::parse("2026-12-01T13:45:00Z", &Rfc3339).unwrap()
+    );
 }
 
 #[tokio::test]
@@ -260,11 +269,12 @@ async fn thirty_new_messages_take_two_reads_and_a_moved_one_none() {
         .await;
     let moved = MessageId::new("moved");
 
-    let read = read_changes_and_new_messages(&client(&server), &token(), &inbox(), None, |id| {
-        *id == moved
-    })
-    .await
-    .unwrap();
+    let read =
+        read_changes_and_new_messages(&client(&server), &token(), &inbox(), None, None, |id| {
+            *id == moved
+        })
+        .await
+        .unwrap();
 
     assert_eq!(read.new_messages.len(), 30);
     assert!(read.new_messages.iter().all(|(_, details)| details.is_ok()));
@@ -287,9 +297,10 @@ async fn page_with_nothing_new_reads_no_message() {
         .mount(&server)
         .await;
 
-    let read = read_changes_and_new_messages(&client(&server), &token(), &inbox(), None, |_| true)
-        .await
-        .unwrap();
+    let read =
+        read_changes_and_new_messages(&client(&server), &token(), &inbox(), None, None, |_| true)
+            .await
+            .unwrap();
 
     assert!(read.new_messages.is_empty());
 }
@@ -299,7 +310,7 @@ async fn cursor_that_points_outside_graph_is_refused() {
     let server = MockServer::start().await;
     let cursor = DeltaCursor::new("https://example.com/v1.0/me/messages/delta");
 
-    let result = read_changes(&client(&server), &token(), &inbox(), Some(&cursor)).await;
+    let result = read_changes(&client(&server), &token(), &inbox(), Some(&cursor), None).await;
 
     assert!(matches!(result, Err(GraphError::InvalidPath)));
 }
@@ -312,7 +323,7 @@ async fn page_without_a_next_or_delta_link_is_a_bad_answer() {
         .mount(&server)
         .await;
 
-    let result = read_changes(&client(&server), &token(), &inbox(), None).await;
+    let result = read_changes(&client(&server), &token(), &inbox(), None, None).await;
 
     assert!(matches!(result, Err(GraphError::BadAnswer(_))));
 }
@@ -321,4 +332,68 @@ async fn page_without_a_next_or_delta_link_is_a_bad_answer() {
 fn message_ids_are_escaped_in_paths() {
     assert_eq!(segment("AAMk/AB+c=="), "AAMk%2FAB%2Bc%3D%3D");
     assert_eq!(segment("plain-id_1.2~3"), "plain-id_1.2~3");
+}
+
+fn date(text: &str) -> OffsetDateTime {
+    OffsetDateTime::parse(text, &Rfc3339).unwrap()
+}
+
+#[tokio::test]
+async fn the_first_read_from_a_date_filters_by_arrival_in_utc() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(DELTA_PATH))
+        .and(query_param("$select", "id,parentFolderId"))
+        .and(query_param(
+            "$filter",
+            "receivedDateTime ge 2026-11-21T03:00:00Z",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(recorded(&server, "changes")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Midnight in São Paulo, with a fraction of a second Graph doesn't want.
+    let since = date("2026-11-21T00:00:00.250-03:00");
+    read_changes(&client(&server), &token(), &inbox(), None, Some(since))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_cursor_already_carries_the_filter_so_the_date_is_not_sent_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(DELTA_PATH))
+        .and(query_param("$deltatoken", "round-one"))
+        .and(query_param_is_missing("$filter"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(recorded(&server, "changes")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let cursor = DeltaCursor::new(format!(
+        "{}me/mailFolders/inbox/messages/delta?$deltatoken=round-one",
+        base(&server)
+    ));
+
+    let since = Some(date("2026-11-21T00:00:00Z"));
+    read_changes(&client(&server), &token(), &inbox(), Some(&cursor), since)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_first_read_without_a_date_has_no_filter() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(DELTA_PATH))
+        .and(query_param_is_missing("$filter"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(recorded(&server, "changes")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    read_changes(&client(&server), &token(), &inbox(), None, None)
+        .await
+        .unwrap();
 }

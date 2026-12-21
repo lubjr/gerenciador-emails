@@ -239,7 +239,7 @@ async fn expired_cursor_asks_for_a_new_read() {
         "{base}me/mailFolders/inbox/messages/delta?$deltatoken=old"
     ));
     let outcome = connector(&server)
-        .read_changes(&FolderId::new("inbox"), Some(&cursor))
+        .read_changes(&FolderId::new("inbox"), Some(&cursor), None)
         .await;
     assert!(matches!(outcome, Err(ConnectorError::CursorExpired)));
 }
@@ -366,7 +366,7 @@ async fn test_draft_that_is_not_a_draft_is_refused() {
 /// Calls every method of the port, as the app will.
 async fn use_the_port(connector: &impl MailConnector) {
     let inbox = FolderId::new("inbox");
-    connector.read_changes(&inbox, None).await.unwrap();
+    connector.read_changes(&inbox, None, None).await.unwrap();
     let folder = connector.ensure_folder("Triador").await.unwrap();
     connector
         .move_message(&MessageId::new("message-1"), &folder)
@@ -748,4 +748,152 @@ mod with_the_feature {
                 .starts_with("stopped while deleting the test draft")
         );
     }
+}
+
+fn date(text: &str) -> OffsetDateTime {
+    use time::format_description::well_known::Rfc3339;
+    OffsetDateTime::parse(text, &Rfc3339).unwrap()
+}
+
+#[tokio::test]
+async fn the_inbox_and_deleted_items_are_found_by_their_well_known_names() {
+    let server = MockServer::start().await;
+    for (name, id) in [
+        ("inbox", "folder-inbox"),
+        ("deleteditems", "folder-deleted"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v1.0/me/mailFolders/{name}")))
+            .and(query_param("$select", "id"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": id })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let connector = connector(&server);
+
+    let inbox = connector.system_folder(SystemFolder::Inbox).await.unwrap();
+    let deleted = connector
+        .system_folder(SystemFolder::DeletedItems)
+        .await
+        .unwrap();
+
+    assert_eq!(inbox.as_str(), "folder-inbox");
+    assert_eq!(deleted.as_str(), "folder-deleted");
+}
+
+#[tokio::test]
+async fn the_count_since_a_date_uses_the_same_filter_as_the_first_read() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders/folder-inbox/messages"))
+        .and(query_param(
+            "$filter",
+            "receivedDateTime ge 2026-11-21T03:00:00Z",
+        ))
+        .and(query_param("$count", "true"))
+        .and(query_param("$top", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "@odata.count": 42,
+            "value": [{ "id": "msg-001" }],
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let count = connector(&server)
+        .count_since(
+            &FolderId::new("folder-inbox"),
+            date("2026-11-21T00:00:00-03:00"),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(count, 42);
+}
+
+#[tokio::test]
+async fn a_list_without_its_count_is_an_unexpected_answer() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me/mailFolders/folder-inbox/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [] })))
+        .mount(&server)
+        .await;
+
+    let result = connector(&server)
+        .count_since(&FolderId::new("folder-inbox"), date("2026-11-21T00:00:00Z"))
+        .await;
+
+    assert!(matches!(result, Err(ConnectorError::Unexpected(_))));
+}
+
+/// Plays `$batch`: one invented message for every ID but `gone`, which is
+/// not found.
+struct OneGone;
+
+impl Respond for OneGone {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let responses: Vec<Value> = body["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|call| {
+                let url = call["url"].as_str().unwrap();
+                let id = url
+                    .strip_prefix("/me/messages/")
+                    .and_then(|rest| rest.split('?').next())
+                    .unwrap();
+                if id == "gone" {
+                    json!({ "id": call["id"], "status": 404,
+                            "body": { "error": { "code": "ErrorItemNotFound", "message": "invented" } } })
+                } else {
+                    json!({ "id": call["id"], "status": 200, "body": {
+                        "id": id,
+                        "parentFolderId": "folder-inbox",
+                        "subject": "Assunto inventado",
+                        "receivedDateTime": "2026-12-01T13:45:00Z",
+                        "body": { "contentType": "text", "content": "Corpo inventado" },
+                        "webLink": "https://outlook.invalid/",
+                    } })
+                }
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "responses": responses }))
+    }
+}
+
+#[tokio::test]
+async fn details_come_one_per_message_with_a_gone_one_in_its_place() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/$batch"))
+        .respond_with(OneGone)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let asked = [MessageId::new("msg-001"), MessageId::new("gone")];
+
+    let details = connector(&server).read_details(&asked).await.unwrap();
+
+    assert_eq!(details.len(), 2);
+    let first = details[0].as_ref().unwrap();
+    assert_eq!(first.id, asked[0]);
+    assert_eq!(first.received_at, date("2026-12-01T13:45:00Z"));
+    assert_eq!(details[1], Err(ConnectorError::NotFound));
+}
+
+#[tokio::test]
+async fn no_message_asked_means_no_call() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let details = connector(&server).read_details(&[]).await.unwrap();
+
+    assert!(details.is_empty());
 }

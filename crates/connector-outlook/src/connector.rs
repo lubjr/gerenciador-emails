@@ -19,13 +19,14 @@ use tokio::sync::Mutex;
 #[cfg(feature = "permanent-delete")]
 use tokio::time::Instant;
 use triador_connector_api::{
-    ConnectorError, ConnectorResult, DeltaCursor, DeltaPage, FolderId, MailConnector, MessageId,
-    MoveOutcome,
+    ConnectorError, ConnectorResult, DeltaCursor, DeltaPage, FolderId, MailConnector,
+    MessageDetails, MessageId, MoveOutcome, OffsetDateTime, SystemFolder,
 };
 
 use crate::auth::{AuthError, Session};
 use crate::delta;
 use crate::graph::{GraphClient, GraphError, GraphRequest, segment};
+use crate::message::read_messages;
 
 /// Hands out a valid access token for each call.
 pub trait TokenSource: Send + Sync {
@@ -73,19 +74,84 @@ impl<T: TokenSource> OutlookConnector<T> {
 
     /// Reads one page of changes in `folder`. When the cursor expired, the
     /// error is [`ConnectorError::CursorExpired`] and the next read starts
-    /// again with no cursor.
+    /// again with no cursor. With no cursor, `since` keeps the read to the
+    /// messages that arrived at or after it.
     pub async fn read_changes(
         &self,
         folder: &FolderId,
         cursor: Option<&DeltaCursor>,
+        since: Option<OffsetDateTime>,
     ) -> ConnectorResult<DeltaPage> {
         let token = self.token().await?;
-        delta::read_changes(&self.graph, &token, folder, cursor)
+        delta::read_changes(&self.graph, &token, folder, cursor, since)
             .await
             .map_err(|error| match error {
                 GraphError::Status { status: 410, .. } => ConnectorError::CursorExpired,
                 error => connector_error(error),
             })
+    }
+
+    /// Reads the details of each message, in `$batch` calls of up to 20,
+    /// one result per message and in the same order.
+    pub async fn read_details(
+        &self,
+        messages: &[MessageId],
+    ) -> ConnectorResult<Vec<ConnectorResult<MessageDetails>>> {
+        if messages.is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.token().await?;
+        let answers = read_messages(&self.graph, &token, messages)
+            .await
+            .map_err(connector_error)?;
+        Ok(answers
+            .into_iter()
+            .map(|answer| answer.map_err(connector_error))
+            .collect())
+    }
+
+    /// The ID of a folder every mailbox has, by Graph's well-known name for
+    /// it (`inbox`, `deleteditems`).
+    pub async fn system_folder(&self, folder: SystemFolder) -> ConnectorResult<FolderId> {
+        let name = match folder {
+            SystemFolder::Inbox => "inbox",
+            SystemFolder::DeletedItems => "deleteditems",
+        };
+        let token = self.token().await?;
+        let lookup = GraphRequest::get(format!("me/mailFolders/{name}?$select=id"));
+        let answer = self
+            .graph
+            .send(&token, &lookup)
+            .await
+            .map_err(connector_error)?;
+        answer["id"]
+            .as_str()
+            .map(FolderId::new)
+            .ok_or_else(|| ConnectorError::Unexpected("a folder without an ID".into()))
+    }
+
+    /// How many messages in `folder` arrived at or after `since`, by the
+    /// count Graph gives with the same filter the first delta read uses.
+    pub async fn count_since(
+        &self,
+        folder: &FolderId,
+        since: OffsetDateTime,
+    ) -> ConnectorResult<u64> {
+        let filter = delta::received_since(since).map_err(connector_error)?;
+        let token = self.token().await?;
+        let count = GraphRequest::get(format!(
+            "me/mailFolders/{}/messages?$filter={}&$count=true&$top=1&$select=id",
+            segment(folder.as_str()),
+            segment(&filter)
+        ));
+        let answer = self
+            .graph
+            .send(&token, &count)
+            .await
+            .map_err(connector_error)?;
+        answer["@odata.count"]
+            .as_u64()
+            .ok_or_else(|| ConnectorError::Unexpected("a message list without its count".into()))
     }
 
     /// Returns the folder called `name` at the top of the mailbox, creating
@@ -349,8 +415,24 @@ impl<T: TokenSource> MailConnector for OutlookConnector<T> {
         &self,
         folder: &FolderId,
         cursor: Option<&DeltaCursor>,
+        since: Option<OffsetDateTime>,
     ) -> ConnectorResult<DeltaPage> {
-        OutlookConnector::read_changes(self, folder, cursor).await
+        OutlookConnector::read_changes(self, folder, cursor, since).await
+    }
+
+    async fn read_details(
+        &self,
+        messages: &[MessageId],
+    ) -> ConnectorResult<Vec<ConnectorResult<MessageDetails>>> {
+        OutlookConnector::read_details(self, messages).await
+    }
+
+    async fn system_folder(&self, folder: SystemFolder) -> ConnectorResult<FolderId> {
+        OutlookConnector::system_folder(self, folder).await
+    }
+
+    async fn count_since(&self, folder: &FolderId, since: OffsetDateTime) -> ConnectorResult<u64> {
+        OutlookConnector::count_since(self, folder, since).await
     }
 
     async fn ensure_folder(&self, name: &str) -> ConnectorResult<FolderId> {

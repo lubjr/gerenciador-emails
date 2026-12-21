@@ -9,10 +9,14 @@ use std::collections::HashSet;
 
 use oauth2::AccessToken;
 use serde::Deserialize;
-use triador_connector_api::{DeltaCursor, DeltaPage, FolderId, MessageChange, MessageId};
+use time::format_description::well_known::Rfc3339;
+use time::{OffsetDateTime, UtcOffset};
+use triador_connector_api::{
+    DeltaCursor, DeltaPage, FolderId, MessageChange, MessageDetails, MessageId,
+};
 
 use crate::graph::{GraphClient, GraphError, GraphRequest, segment};
-use crate::message::{MessageDetails, read_messages};
+use crate::message::read_messages;
 
 /// The delta only needs which message changed and the folder it is in.
 const DELTA_SELECT: &str = "$select=id,parentFolderId";
@@ -41,18 +45,31 @@ struct DeltaItem {
 /// Pass `None` for the first read, then the cursor of the page before. The
 /// cursor is the link Graph gave, and it is refused if it points anywhere
 /// but Graph.
+///
+/// With no cursor, `since` limits the read to messages that arrived at or
+/// after it, as a `receivedDateTime ge` filter, the one filter Graph takes
+/// on a message delta. Graph keeps the filter inside the links it gives
+/// back, so `since` is ignored with a cursor.
 pub async fn read_changes(
     graph: &GraphClient,
     token: &AccessToken,
     folder: &FolderId,
     cursor: Option<&DeltaCursor>,
+    since: Option<OffsetDateTime>,
 ) -> Result<DeltaPage, GraphError> {
     let path = match cursor {
         Some(cursor) => graph.relative(cursor.as_str())?,
-        None => format!(
-            "me/mailFolders/{}/messages/delta?{DELTA_SELECT}",
-            segment(folder.as_str())
-        ),
+        None => {
+            let mut path = format!(
+                "me/mailFolders/{}/messages/delta?{DELTA_SELECT}",
+                segment(folder.as_str())
+            );
+            if let Some(since) = since {
+                path.push_str("&$filter=");
+                path.push_str(&segment(&received_since(since)?));
+            }
+            path
+        }
     };
     let answer: DeltaAnswer =
         serde_json::from_value(graph.send(token, &GraphRequest::get(path)).await?)
@@ -76,6 +93,19 @@ pub async fn read_changes(
         cursor: DeltaCursor::new(cursor),
         has_more,
     })
+}
+
+/// Graph's filter for messages that arrived at or after `since`, in UTC and
+/// to the second, as Graph writes its own dates.
+pub(crate) fn received_since(since: OffsetDateTime) -> Result<String, GraphError> {
+    let utc = since
+        .to_offset(UtcOffset::UTC)
+        .replace_nanosecond(0)
+        .map_err(|_| GraphError::BadAnswer("an invalid start date".into()))?;
+    let date = utc
+        .format(&Rfc3339)
+        .map_err(|_| GraphError::BadAnswer("a start date that can't be written".into()))?;
+    Ok(format!("receivedDateTime ge {date}"))
 }
 
 fn change(item: DeltaItem) -> Result<MessageChange, GraphError> {
@@ -111,9 +141,10 @@ pub async fn read_changes_and_new_messages(
     token: &AccessToken,
     folder: &FolderId,
     cursor: Option<&DeltaCursor>,
+    since: Option<OffsetDateTime>,
     is_known: impl Fn(&MessageId) -> bool,
 ) -> Result<ChangesRead, GraphError> {
-    let page = read_changes(graph, token, folder, cursor).await?;
+    let page = read_changes(graph, token, folder, cursor, since).await?;
     let mut seen = HashSet::new();
     let new: Vec<MessageId> = page
         .changes

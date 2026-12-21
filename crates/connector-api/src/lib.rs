@@ -10,12 +10,15 @@
 mod delta;
 mod error;
 mod ids;
+mod message;
 
 use std::future::Future;
 
 pub use delta::{DeltaCursor, DeltaPage, MessageChange};
 pub use error::{ConnectorError, ConnectorResult};
 pub use ids::{FolderId, MessageId};
+pub use message::{Body, MessageDetails, Sender, SystemFolder};
+pub use time::OffsetDateTime;
 
 /// The operations the app needs from a mail provider.
 ///
@@ -27,6 +30,12 @@ pub trait MailConnector {
     /// Pass `None` for the first read of a folder, then the `cursor` of the
     /// page before. Keep reading while [`DeltaPage::has_more`] is `true`.
     ///
+    /// `since` limits the first read to the messages that arrived at or
+    /// after it, such as the last 30 days of the first organization. It is
+    /// only used with no cursor: a cursor already carries the limit of the
+    /// read it came from, so `since` is ignored then. Removals and read
+    /// state changes can still come for older messages.
+    ///
     /// Repeatable with no side effect: it changes nothing at the provider,
     /// and reading again from the same cursor returns the same changes, plus
     /// any that happened since.
@@ -34,7 +43,36 @@ pub trait MailConnector {
         &self,
         folder: &FolderId,
         cursor: Option<&DeltaCursor>,
+        since: Option<OffsetDateTime>,
     ) -> impl Future<Output = ConnectorResult<DeltaPage>> + Send;
+
+    /// Reads the details of each message in `messages`, and gives back one
+    /// result per message, in the same order. A message that is gone gives
+    /// [`ConnectorError::NotFound`] in its own place; the call fails as a
+    /// whole only when the provider could not be read at all.
+    ///
+    /// Repeatable with no side effect: it only reads.
+    fn read_details(
+        &self,
+        messages: &[MessageId],
+    ) -> impl Future<Output = ConnectorResult<Vec<ConnectorResult<MessageDetails>>>> + Send;
+
+    /// The ID of a folder every mailbox has, such as the inbox.
+    ///
+    /// Repeatable with no side effect: it only reads.
+    fn system_folder(
+        &self,
+        folder: SystemFolder,
+    ) -> impl Future<Output = ConnectorResult<FolderId>> + Send;
+
+    /// How many messages in `folder` arrived at or after `since`.
+    ///
+    /// Repeatable with no side effect: it only reads.
+    fn count_since(
+        &self,
+        folder: &FolderId,
+        since: OffsetDateTime,
+    ) -> impl Future<Output = ConnectorResult<u64>> + Send;
 
     /// Returns the folder called `name` at the top of the mailbox, creating
     /// it when it does not exist yet.
