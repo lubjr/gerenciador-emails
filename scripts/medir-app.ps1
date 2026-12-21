@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Mede o app no Windows: tempo até a janela aparecer e memória com a
     janela aberta e depois fechada (M1-13, metas da Arq 2).
@@ -12,7 +12,11 @@
     A tabela sai na tela, no arquivo -Saida e, no GitHub Actions, no resumo
     do job. As metas são indicativas: estourar uma meta não falha o script.
     Falha só se a janela não aparecer, se o app fechar junto com a janela ou
-    se o WebView2 continuar rodando depois de fechar.
+    se o WebView2 continuar rodando depois de fechar. Quando o WebView2 segue
+    rodando, a falha diz se a janela ainda estava aberta (o fechamento não
+    chegou ao app) ou se o app fechou a janela e deixou o WebView2 vivo.
+
+    O arquivo fica em UTF-8 com BOM, para o PowerShell 5.1 ler os acentos.
 
 .EXAMPLE
     ./scripts/medir-app.ps1 -Exe target/release/triador-app.exe
@@ -32,6 +36,47 @@ $br = [System.Globalization.CultureInfo]::GetCultureInfo("pt-BR")
 $MetaAbrirSegundos = 1.5
 $MetaFechadaMB = 40
 $MetaAbertaMB = 250
+
+# Janelas visíveis do processo, pelo título, e o WM_CLOSE que o X da janela
+# manda. O Process.MainWindowHandle guarda a primeira janela que achou e pode
+# não ser a do app numa partida rápida.
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class JanelasDoApp {
+    private delegate bool EnumProc(IntPtr janela, IntPtr dado);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc funcao, IntPtr dado);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr janela, out uint processo);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr janela);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr janela, StringBuilder texto, int tamanho);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr janela, uint mensagem, IntPtr w, IntPtr l);
+
+    public static List<IntPtr> Visiveis(int processo, string titulo) {
+        var achadas = new List<IntPtr>();
+        EnumWindows((janela, dado) => {
+            uint dono;
+            GetWindowThreadProcessId(janela, out dono);
+            if (dono == (uint) processo && IsWindowVisible(janela)) {
+                var texto = new StringBuilder(256);
+                GetWindowText(janela, texto, texto.Capacity);
+                if (texto.ToString() == titulo) { achadas.Add(janela); }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return achadas;
+    }
+
+    public static bool Fechar(IntPtr janela) {
+        return PostMessage(janela, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+}
+"@
+
+# Título da janela no tauri.conf.json.
+$TituloDaJanela = "Triador"
 
 function Get-Arvore([int] $Raiz) {
     $todos = Get-CimInstance Win32_Process
@@ -73,19 +118,27 @@ function Format-Meta([double] $Valor, [double] $Meta) {
 }
 
 $exe = (Resolve-Path $Exe).Path
+$nomeDoApp = [System.IO.Path]::GetFileNameWithoutExtension($exe)
 $linhas = @()
 $falhas = @()
+
+# Uma cópia já aberta (por exemplo, a que o instalador abre no fim) divide o
+# WebView2 com a medida e estraga os números.
+$outras = @(Get-Process -Name $nomeDoApp -ErrorAction SilentlyContinue)
+if ($outras.Count -gt 0) {
+    Write-Error "já há $($outras.Count) cópia(s) do $nomeDoApp rodando (veja o ícone perto do relógio); feche pelo Sair e rode de novo"
+    exit 1
+}
 
 for ($rodada = 1; $rodada -le $Rodadas; $rodada++) {
     $relogio = [System.Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process -FilePath $exe -PassThru
     try {
-        # Tempo até a janela principal existir e estar visível.
-        while ($app.MainWindowHandle -eq 0) {
+        # Tempo até a janela do app, pelo título, existir e estar visível.
+        while ([JanelasDoApp]::Visiveis($app.Id, $TituloDaJanela).Count -eq 0) {
             if ($app.HasExited) { throw "o app fechou antes de mostrar a janela" }
             if ($relogio.Elapsed.TotalSeconds -gt 30) { throw "a janela não apareceu em 30 s" }
             Start-Sleep -Milliseconds 20
-            $app.Refresh()
         }
         $abrir = $relogio.Elapsed.TotalSeconds
 
@@ -101,7 +154,9 @@ for ($rodada = 1; $rodada -le $Rodadas; $rodada++) {
         $aberta = Measure-Memoria $app.Id
 
         # Fecha como o usuário: o X da janela manda WM_CLOSE.
-        [void] $app.CloseMainWindow()
+        $janelas = [JanelasDoApp]::Visiveis($app.Id, $TituloDaJanela)
+        if ($janelas.Count -ne 1) { throw "esperava 1 janela do app aberta e achou $($janelas.Count)" }
+        if (-not [JanelasDoApp]::Fechar($janelas[0])) { throw "o Windows não aceitou o pedido de fechar a janela" }
         $limite = [System.Diagnostics.Stopwatch]::StartNew()
         do {
             Start-Sleep -Milliseconds 250
@@ -115,7 +170,12 @@ for ($rodada = 1; $rodada -le $Rodadas; $rodada++) {
         }
         $fechada = Measure-Memoria $app.Id
         if ($fechada.WebView -gt 0) {
-            $falhas += "rodada ${rodada}: $($fechada.WebView) processo(s) do WebView2 seguem rodando com a janela fechada"
+            $abertas = [JanelasDoApp]::Visiveis($app.Id, $TituloDaJanela).Count
+            if ($abertas -gt 0) {
+                $falhas += "rodada ${rodada}: a janela não fechou depois do pedido, e $($fechada.WebView) processo(s) do WebView2 seguem com ela"
+            } else {
+                $falhas += "rodada ${rodada}: a janela fechou, mas $($fechada.WebView) processo(s) do WebView2 seguem rodando"
+            }
         }
 
         $linhas += "| $rodada | $($abrir.ToString('0.00', $br)) s ($(Format-Meta $abrir $MetaAbrirSegundos)) | " +
@@ -123,9 +183,20 @@ for ($rodada = 1; $rodada -le $Rodadas; $rodada++) {
             "$(Format-Numero $fechada.App 'MB') | $(Format-Numero $fechada.Total 'MB') ($(Format-Meta $fechada.Total $MetaFechadaMB)) | $($fechada.Processos) |"
     }
     finally {
+        # Os processos da rodada, para a próxima só começar depois que todos
+        # saírem: um WebView2 que ainda está saindo seria dividido com ela.
+        $daRodada = @(Get-Arvore $app.Id | ForEach-Object { [int] $_.ProcessId })
         if (-not $app.HasExited) {
             # Encerra a árvore toda: o app e o que tiver sobrado do WebView2.
             & taskkill /PID $app.Id /T /F | Out-Null
+        }
+        $limite = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($daRodada.Count -gt 0 -and @(Get-Process -Id $daRodada -ErrorAction SilentlyContinue).Count -gt 0) {
+            if ($limite.Elapsed.TotalSeconds -gt 15) {
+                $falhas += "rodada ${rodada}: processos da rodada seguem vivos 15 s depois de encerrar"
+                break
+            }
+            Start-Sleep -Milliseconds 250
         }
         Start-Sleep -Seconds 2
     }
