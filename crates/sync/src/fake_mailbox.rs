@@ -43,7 +43,7 @@ impl Calls {
     }
 }
 
-/// The in-memory mailbox. Calls never wait.
+/// The in-memory mailbox. Calls never wait, unless a test stalls one.
 pub(crate) struct FakeMailbox {
     state: Mutex<State>,
 }
@@ -64,6 +64,10 @@ struct State {
     failures: HashMap<usize, ConnectorError>,
     /// Every call from this one on fails with `Offline`.
     offline_from: Option<usize>,
+    /// This call never answers, as when the app closes while it waits.
+    stall_at: Option<usize>,
+    /// Emails whose details always fail, each with its error.
+    broken_details: HashMap<MessageId, ConnectorError>,
 }
 
 struct Logged {
@@ -115,6 +119,8 @@ impl Default for FakeMailbox {
                 calls: Calls::default(),
                 failures: HashMap::new(),
                 offline_from: None,
+                stall_at: None,
+                broken_details: HashMap::new(),
             }),
         }
     }
@@ -124,6 +130,24 @@ impl FakeMailbox {
     /// The inbox's ID, without counting a call.
     pub(crate) fn inbox(&self) -> FolderId {
         FolderId::new(INBOX)
+    }
+
+    /// The Deleted Items folder's ID, without counting a call.
+    pub(crate) fn deleted_items(&self) -> FolderId {
+        FolderId::new(DELETED_ITEMS)
+    }
+
+    /// The emails in `folder` now, sorted.
+    pub(crate) fn emails_in(&self, folder: &FolderId) -> Vec<MessageId> {
+        let mut emails: Vec<MessageId> = self
+            .lock()
+            .messages
+            .values()
+            .filter(|email| &email.folder == folder)
+            .map(|email| email.id.clone())
+            .collect();
+        emails.sort();
+        emails
     }
 
     /// How many changes each delta page holds at most.
@@ -186,6 +210,19 @@ impl FakeMailbox {
         self.lock().offline_from = Some(call);
     }
 
+    /// Call `call`, counted from one over every kind, never answers: a test
+    /// polls the sync until it waits there, then drops it, as when the app
+    /// closes in the middle.
+    pub(crate) fn stall_at(&self, call: usize) {
+        self.lock().stall_at = Some(call);
+    }
+
+    /// The details of `id` fail with `error` in every read, while the other
+    /// emails of the same call read fine.
+    pub(crate) fn break_details(&self, id: &MessageId, error: ConnectorError) {
+        self.lock().broken_details.insert(id.clone(), error);
+    }
+
     /// The connection is back.
     pub(crate) fn reconnect(&self) {
         self.lock().offline_from = None;
@@ -202,6 +239,20 @@ impl FakeMailbox {
     /// The calls made so far.
     pub(crate) fn calls(&self) -> Calls {
         self.lock().calls
+    }
+
+    /// Counts a call of `kind`, then fails or stalls it as the test
+    /// programmed. The lock is let go before a stall.
+    async fn begin(&self, kind: fn(&mut Calls) -> &mut usize) -> ConnectorResult<()> {
+        let stalled = {
+            let mut state = self.lock();
+            state.call(kind)?;
+            state.stall_at == Some(state.calls.total())
+        };
+        if stalled {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -374,8 +425,8 @@ impl MailConnector for FakeMailbox {
         cursor: Option<&DeltaCursor>,
         since: Option<OffsetDateTime>,
     ) -> ConnectorResult<DeltaPage> {
+        self.begin(|calls| &mut calls.read_changes).await?;
         let mut state = self.lock();
-        state.call(|calls| &mut calls.read_changes)?;
         if !state.logs.contains_key(folder) {
             return Err(ConnectorError::NotFound);
         }
@@ -403,11 +454,14 @@ impl MailConnector for FakeMailbox {
         &self,
         messages: &[MessageId],
     ) -> ConnectorResult<Vec<ConnectorResult<MessageDetails>>> {
-        let mut state = self.lock();
-        state.call(|calls| &mut calls.read_details)?;
+        self.begin(|calls| &mut calls.read_details).await?;
+        let state = self.lock();
         Ok(messages
             .iter()
             .map(|id| {
+                if let Some(error) = state.broken_details.get(id) {
+                    return Err(error.clone());
+                }
                 state
                     .messages
                     .get(id)
@@ -418,7 +472,7 @@ impl MailConnector for FakeMailbox {
     }
 
     async fn system_folder(&self, folder: SystemFolder) -> ConnectorResult<FolderId> {
-        self.lock().call(|calls| &mut calls.system_folder)?;
+        self.begin(|calls| &mut calls.system_folder).await?;
         Ok(FolderId::new(match folder {
             SystemFolder::Inbox => INBOX,
             SystemFolder::DeletedItems => DELETED_ITEMS,
@@ -426,8 +480,8 @@ impl MailConnector for FakeMailbox {
     }
 
     async fn count_since(&self, folder: &FolderId, since: OffsetDateTime) -> ConnectorResult<u64> {
-        let mut state = self.lock();
-        state.call(|calls| &mut calls.count_since)?;
+        self.begin(|calls| &mut calls.count_since).await?;
+        let state = self.lock();
         if !state.logs.contains_key(folder) {
             return Err(ConnectorError::NotFound);
         }
@@ -440,8 +494,8 @@ impl MailConnector for FakeMailbox {
     }
 
     async fn ensure_folder(&self, name: &str) -> ConnectorResult<FolderId> {
+        self.begin(|calls| &mut calls.ensure_folder).await?;
         let mut state = self.lock();
-        state.call(|calls| &mut calls.ensure_folder)?;
         Ok(state.folder(name))
     }
 
@@ -450,8 +504,8 @@ impl MailConnector for FakeMailbox {
         message: &MessageId,
         folder: &FolderId,
     ) -> ConnectorResult<MoveOutcome> {
+        self.begin(|calls| &mut calls.move_message).await?;
         let mut state = self.lock();
-        state.call(|calls| &mut calls.move_message)?;
         if !state.logs.contains_key(folder) {
             return Err(ConnectorError::NotFound);
         }
@@ -460,8 +514,8 @@ impl MailConnector for FakeMailbox {
 
     #[cfg(feature = "permanent-delete")]
     async fn delete_permanently(&self, message: &MessageId) -> ConnectorResult<()> {
+        self.begin(|calls| &mut calls.delete_permanently).await?;
         let mut state = self.lock();
-        state.call(|calls| &mut calls.delete_permanently)?;
         state.delete(message)
     }
 }

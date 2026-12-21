@@ -182,6 +182,60 @@ pub fn cursor(
     Ok(cursor.map(DeltaCursor::new))
 }
 
+/// The provider's ID of the folder with `role`, if it was saved.
+pub fn folder(
+    connection: &Connection,
+    account: AccountId,
+    role: FolderRole,
+) -> Result<Option<FolderId>, StoreError> {
+    let id: Option<String> = connection
+        .query_row(
+            "SELECT provider_id FROM folders WHERE account_id = ?1 AND role = ?2",
+            params![account.0, role.code()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(id.map(FolderId::new))
+}
+
+/// After the folder with `role` was read again from the start, marks as
+/// outside the followed folders every email the provider had in it that
+/// the new read did not bring back. With `since`, only the emails that
+/// arrived at or after it count, as only those were read. Answers how many
+/// were marked.
+pub fn mark_missing_outside(
+    connection: &mut Connection,
+    account: AccountId,
+    role: FolderRole,
+    still_there: &HashSet<MessageId>,
+    since: Option<OffsetDateTime>,
+) -> Result<u32, StoreError> {
+    let transaction = connection.transaction()?;
+    let folder = folder_row(&transaction, account, role)?.ok_or(StoreError::UnknownFolder)?;
+    let since = since.map(date_text).transpose()?;
+    let candidates: Vec<(i64, String)> = {
+        let mut statement = transaction.prepare(
+            "SELECT id, provider_id FROM emails
+             WHERE account_id = ?1 AND outlook_folder_id = ?2 AND outside_tracked = 0
+               AND (?3 IS NULL OR received_at >= ?3)",
+        )?;
+        statement
+            .query_map(params![account.0, folder, since], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?
+    };
+    let mut marked = 0;
+    for (row, provider_id) in candidates {
+        if !still_there.contains(&MessageId::new(provider_id)) {
+            transaction.execute("UPDATE emails SET outside_tracked = 1 WHERE id = ?1", [row])?;
+            marked += 1;
+        }
+    }
+    transaction.commit()?;
+    Ok(marked)
+}
+
 /// Writes one page and its cursor in a single transaction: if anything
 /// fails, neither an email nor the cursor is kept. Applying the same page
 /// twice leaves the database as once.
