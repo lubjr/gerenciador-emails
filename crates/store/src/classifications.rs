@@ -490,6 +490,42 @@ pub fn important_senders(
     .collect()
 }
 
+/// The tokens the AI's kept classifications used, in total.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TokensUsed {
+    /// Tokens sent.
+    pub input: u64,
+    /// Tokens of the answers.
+    pub output: u64,
+    /// Tokens spent thinking.
+    pub thinking: u64,
+}
+
+/// The tokens of the AI's classifications of `account` kept at or after
+/// `since`, such as the start of the month, for the monthly cost (RF31,
+/// M3-16). They are read from the classifications, so they survive a
+/// restart of the app.
+pub fn tokens_since(
+    connection: &Connection,
+    account: AccountId,
+    since: OffsetDateTime,
+) -> Result<TokensUsed, StoreError> {
+    let (input, output, thinking): (i64, i64, i64) = connection.query_row(
+        "SELECT coalesce(sum(c.input_tokens), 0), coalesce(sum(c.output_tokens), 0),
+                coalesce(sum(c.thinking_tokens), 0)
+         FROM classifications c JOIN emails e ON e.id = c.email_id
+         WHERE e.account_id = ?1 AND c.layer = 'ia' AND c.classified_at >= ?2",
+        params![account.0, date_text(since)?],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let count = |value: i64| u64::try_from(value).unwrap_or(0);
+    Ok(TokensUsed {
+        input: count(input),
+        output: count(output),
+        thinking: count(thinking),
+    })
+}
+
 /// How many emails of an account wait for the triage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Waiting {

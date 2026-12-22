@@ -16,6 +16,7 @@ workspace = true
 
 [dependencies]
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
+time = "0.3.55"
 tokio = { version = "1.54.2", features = ["macros", "sync", "time"] }
 triador-ai = { path = "../ai" }
 triador-connector-api = { path = "../connector-api" }

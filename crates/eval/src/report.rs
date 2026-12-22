@@ -23,49 +23,7 @@ pub const SHARE_REACHING_AI: f64 = 0.30;
 /// The monthly cost the architecture expects, in US dollars (Arq 7.1).
 pub const MONTHLY_BUDGET_USD: f64 = 1.0;
 
-/// A model's list price in US dollars per million tokens (Arq 7.1).
-/// Thinking is billed as output.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Price {
-    /// Per million input tokens.
-    pub input: f64,
-    /// Per million output and thinking tokens.
-    pub output: f64,
-}
-
-impl Price {
-    /// The price the architecture lists for the model.
-    pub const fn of(model: triador_ai::config::Model) -> Self {
-        match model {
-            triador_ai::config::Model::Flash35Lite => Self {
-                input: 0.30,
-                output: 2.50,
-            },
-            triador_ai::config::Model::Flash25Lite => Self {
-                input: 0.10,
-                output: 0.40,
-            },
-        }
-    }
-
-    /// The list price of a reference model (Google's announcement of
-    /// Gemini 3.5 Flash, May 2026).
-    pub const fn reference(model: triador_ai::gemini::ReferenceModel) -> Self {
-        match model {
-            triador_ai::gemini::ReferenceModel::Flash35 => Self {
-                input: 1.50,
-                output: 9.00,
-            },
-        }
-    }
-
-    /// The cost of the tokens, in US dollars.
-    pub fn cost(self, usage: TokenUsage) -> f64 {
-        let input = usage.input as f64 * self.input;
-        let output = (usage.output + usage.thinking) as f64 * self.output;
-        (input + output) / 1_000_000.0
-    }
-}
+pub use triador_ai::price::Price;
 
 /// Where the email would go by the AI alone, with no signal from the
 /// earlier layers: the domain's rules with the default cutoffs (RN01).

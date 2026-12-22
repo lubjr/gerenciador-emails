@@ -9,6 +9,7 @@ pub mod config;
 pub mod credential;
 pub mod fake;
 pub mod gemini;
+pub mod price;
 
 pub use classifier::{
     BODY_LIMIT, Category, Classification, Classifier, ClassifyError, EmailKind, Fallback, Input,

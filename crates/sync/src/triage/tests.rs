@@ -499,3 +499,90 @@ async fn an_old_access_code_of_the_first_organization_goes_straight_out() {
     assert_eq!(old.category, Category::Importante);
     assert_eq!(old.leaves_at, None);
 }
+
+/// A cap of a tenth of a cent: four calls of the fake AI reach it.
+fn capped_settings() -> TriageSettings {
+    TriageSettings {
+        concurrency: 1,
+        monthly_cap_usd: 0.001,
+        ..TriageSettings::default()
+    }
+}
+
+fn first_of_next_month(now: OffsetDateTime) -> Date {
+    month_of(now).1
+}
+
+#[tokio::test(start_paused = true)]
+async fn past_the_cap_no_call_is_made_and_the_rest_waits_in_sight() {
+    let (ai, _) = switchable();
+    let mut setup = setup(6, Triage::new(&ai, PausedClock::new(), capped_settings()));
+    let mailbox = &setup.round.connector;
+    let mut bill = invented_email("fatura", &mailbox.inbox(), setup.round.clock.now());
+    bill.subject =
+        triador_core::sensitive::Sensitive::new("Sua fatura do cartão vence amanhã".to_owned());
+    mailbox.deliver(bill);
+
+    let report = setup.run().await.unwrap();
+
+    assert_eq!(ai.calls(), 4);
+    assert_eq!(report.triage.by_ai, 4);
+    assert_eq!(report.triage.capped, 2);
+    assert_eq!(
+        report.capped_until,
+        Some(first_of_next_month(setup.round.clock.now()))
+    );
+    assert!(report.month_spend_micro_usd >= 1000);
+    assert_eq!(setup.in_folder(FolderRole::Look), 2);
+    assert_eq!(setup.in_folder(FolderRole::Promotions), 4);
+    // A bill is decided before the AI, so the cap never touches it.
+    assert_eq!(setup.where_is("fatura"), Some(FolderRole::Inbox));
+    let capped = classification_of(
+        &setup.round.connection,
+        setup.round.account,
+        &MessageId::new("e00"),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(capped.layer, Layer::CostCap);
+    assert_eq!(capped.category, Category::ValeUmaOlhada);
+    assert_eq!(capped.reason.expose(), CAPPED_REASON);
+    assert_eq!(capped.ai, None);
+    assert!(!CAPPED_REASON.contains("custo") && !CAPPED_REASON.contains("US$"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_cap_comes_back_in_the_next_month() {
+    let (ai, _) = switchable();
+    let mut setup = setup(5, Triage::new(&ai, PausedClock::new(), capped_settings()));
+    setup.run().await.unwrap();
+    assert_eq!(ai.calls(), 4);
+
+    tokio::time::advance(Duration::from_secs(32 * 24 * 3600)).await;
+    setup.deliver("mes-seguinte");
+    let report = setup.run().await.unwrap();
+
+    assert_eq!(ai.calls(), 5);
+    assert_eq!(report.capped_until, None);
+    assert_eq!(setup.where_is("mes-seguinte"), Some(FolderRole::Promotions));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_months_spend_survives_a_restart() {
+    let (ai, _) = switchable();
+    let mut setup = setup(5, Triage::new(&ai, PausedClock::new(), capped_settings()));
+    setup.run().await.unwrap();
+    assert_eq!(ai.calls(), 4);
+
+    // The app starts again: a new triage, with nothing in memory.
+    setup.round.triage = Triage::new(&ai, PausedClock::new(), capped_settings());
+    setup.deliver("depois-de-reiniciar");
+    let report = setup.run().await.unwrap();
+
+    assert_eq!(ai.calls(), 4, "no call after the restart either");
+    assert_eq!(report.triage.capped, 1);
+    assert_eq!(
+        setup.where_is("depois-de-reiniciar"),
+        Some(FolderRole::Look)
+    );
+}

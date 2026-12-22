@@ -739,3 +739,42 @@ fn an_expired_code_leaves_once_and_only_from_the_inbox() {
         .unwrap();
     assert_eq!(waiting.leaves_at, Some(at(20)));
 }
+
+#[test]
+fn the_tokens_of_the_month_come_from_the_ais_classifications() {
+    let mut mailbox = mailbox();
+    let account = mailbox.account;
+    let page = inbox_page(&[("a", 10), ("b", 10), ("c", 10)]);
+    save_page(
+        &mut mailbox.connection,
+        account,
+        &page,
+        &[
+            by_ai("a", Category::PromocoesEAvisos),
+            by_layer("b", Category::Importante),
+        ],
+        at(13),
+    )
+    .unwrap();
+    save(
+        &mut mailbox.connection,
+        account,
+        &[by_ai("c", Category::PromocoesEAvisos)],
+        at(20),
+    )
+    .unwrap();
+
+    let all = tokens_since(&mailbox.connection, account, at(1)).unwrap();
+    assert_eq!(
+        all,
+        TokensUsed {
+            input: 1800,
+            output: 80,
+            thinking: 0
+        }
+    );
+    let late = tokens_since(&mailbox.connection, account, at(14)).unwrap();
+    assert_eq!(late.input, 900);
+    let none = tokens_since(&mailbox.connection, account, at(21)).unwrap();
+    assert_eq!(none, TokensUsed::default());
+}

@@ -138,8 +138,12 @@ pub fn sync_status<R: Runtime>(app: AppHandle<R>) -> Result<SyncStatus, String> 
     .map_err(|error| error.to_string())
 }
 
-/// Logs each change of the scheduler's state, counts only, until it ends.
-pub async fn log_rounds(mut state: tokio::sync::watch::Receiver<SchedulerState>) {
+/// Logs each change of the scheduler's state, counts only, with the AI's
+/// cost this month and its cap, until it ends.
+pub async fn log_rounds(
+    mut state: tokio::sync::watch::Receiver<SchedulerState>,
+    monthly_cap_usd: f64,
+) {
     while state.changed().await.is_ok() {
         let now = *state.borrow_and_update();
         tracing::info!(
@@ -154,6 +158,10 @@ pub async fn log_rounds(mut state: tokio::sync::watch::Receiver<SchedulerState>)
             left_pending = now.last_triage.left_pending,
             ai_tokens = now.last_triage.tokens,
             expired_codes = now.last_expired_codes,
+            ai_capped_by_month = now.last_triage.capped,
+            month_cost_usd = now.month_spend_micro_usd as f64 / 1_000_000.0,
+            monthly_cap_usd,
+            capped_until = now.capped_until.map(|date| date.to_string()),
             "sync round"
         );
     }
@@ -229,7 +237,10 @@ mod windows {
         let round = AppRound::new(parts, Arc::clone(&account));
         let (scheduler, handle) = scheduler(round, RuntimeClock, config.rhythm(), window_open);
         tauri::async_runtime::spawn(scheduler.run());
-        tauri::async_runtime::spawn(log_rounds(handle.subscribe()));
+        tauri::async_runtime::spawn(log_rounds(
+            handle.subscribe(),
+            config.triage_settings().monthly_cap_usd,
+        ));
         Ok(Some(SyncState {
             handle,
             status: Mutex::new(status),
