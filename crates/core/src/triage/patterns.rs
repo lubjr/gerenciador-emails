@@ -18,6 +18,8 @@ const MONEY: &str = "dinheiro";
 const ACCOUNT: &str = "conta";
 const CODES: &str = "codigo";
 const EXCEPTIONS: &str = "nao protege";
+const MARKETING: &str = "marketing";
+const NO_REPLY: &str = "sem resposta";
 const REQUESTS: &str = "pedido de dados";
 const PUBLIC_DOMAINS: &str = "dominios publicos";
 
@@ -33,6 +35,10 @@ pub(crate) struct Patterns {
     /// Bits of a promotion that hold one of the expressions above, taken
     /// out before the comparison.
     pub(crate) exceptions: Vec<String>,
+    /// Marketing words in a subject (RN09).
+    pub(crate) marketing: Vec<String>,
+    /// Bits of the address of a sender that takes no replies.
+    pub(crate) no_reply: Vec<String>,
     /// Requests for a password, card details or a code (layer 1).
     pub(crate) requests: Vec<String>,
     /// Email domains where anyone can open an address.
@@ -62,6 +68,8 @@ fn read(text: &str) -> (Patterns, Vec<String>) {
                 ACCOUNT => Some(&mut patterns.account),
                 CODES => Some(&mut patterns.codes),
                 EXCEPTIONS => Some(&mut patterns.exceptions),
+                MARKETING => Some(&mut patterns.marketing),
+                NO_REPLY => Some(&mut patterns.no_reply),
                 REQUESTS => Some(&mut patterns.requests),
                 PUBLIC_DOMAINS => Some(&mut patterns.public_domains),
                 _ => {
@@ -104,7 +112,8 @@ pub(crate) fn without(words: &str, phrases: &[String]) -> String {
 }
 
 /// Whether `phrase` appears in `words` as whole words: the characters next
-/// to it, if any, are not letters or digits. Both come from [`words`].
+/// to it, if any, are not letters or digits. A phrase with no letter or
+/// digit, such as `%`, counts anywhere. Both come from [`words`].
 pub(crate) fn has_phrase(words: &str, phrase: &str) -> bool {
     find_phrase(words, phrase).is_some()
 }
@@ -113,10 +122,14 @@ fn find_phrase(words: &str, phrase: &str) -> Option<usize> {
     if phrase.is_empty() {
         return None;
     }
+    let symbol = !phrase.chars().any(char::is_alphanumeric);
     words
         .match_indices(phrase)
         .map(|(start, _)| start)
         .find(|&start| {
+            if symbol {
+                return true;
+            }
             let end = start + phrase.len();
             let before = words[..start].chars().next_back();
             let after = words[end..].chars().next();
@@ -137,6 +150,8 @@ mod tests {
             (ACCOUNT, &patterns.account),
             (CODES, &patterns.codes),
             (EXCEPTIONS, &patterns.exceptions),
+            (MARKETING, &patterns.marketing),
+            (NO_REPLY, &patterns.no_reply),
             (REQUESTS, &patterns.requests),
             (PUBLIC_DOMAINS, &patterns.public_domains),
         ] {
@@ -172,6 +187,8 @@ mod tests {
         assert!(!has_phrase("seu boletos", "seu boleto"));
         assert!(!has_phrase("reboleto do", "boleto do"));
         assert!(!has_phrase("payment due", ""));
+        assert!(has_phrase("10% no pix", "%"));
+        assert!(has_phrase("ate 50%off", "%"));
     }
 
     #[test]
