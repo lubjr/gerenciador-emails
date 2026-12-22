@@ -11,6 +11,7 @@
 //! email domain such as `gmail.com` goes on a list only as an address,
 //! or a friend's "sempre importante" would be everyone's.
 
+use super::patterns::patterns;
 use super::security::KnownSenders;
 use super::{Check, Finding, Layer, Mark, Signal, Verdict};
 use crate::category::{Category, EmailKind};
@@ -55,46 +56,13 @@ impl List {
     }
 }
 
-/// Domains where anyone can open an address. One of them on a list would
-/// put every sender there on it, so they go on a list only as addresses.
-const PUBLIC_DOMAINS: &[&str] = &[
-    "gmail.com",
-    "googlemail.com",
-    "outlook.com",
-    "outlook.com.br",
-    "hotmail.com",
-    "hotmail.com.br",
-    "live.com",
-    "msn.com",
-    "yahoo.com",
-    "yahoo.com.br",
-    "ymail.com",
-    "icloud.com",
-    "me.com",
-    "mac.com",
-    "aol.com",
-    "uol.com.br",
-    "bol.com.br",
-    "terra.com.br",
-    "ig.com.br",
-    "globo.com",
-    "globomail.com",
-    "r7.com",
-    "zipmail.com.br",
-    "proton.me",
-    "protonmail.com",
-    "gmx.com",
-    "gmx.net",
-    "mail.com",
-    "yandex.com",
-    "zoho.com",
-];
-
 /// Whether anyone can open an address on the domain, such as `gmail.com`
-/// or `uol.com.br`, or one of its subdomains.
+/// or `uol.com.br`, or one of its subdomains. The domains are in the
+/// "domínios públicos" section of `patterns.txt`.
 pub fn is_public_domain(domain: &str) -> bool {
     let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
-    PUBLIC_DOMAINS
+    patterns()
+        .public_domains
         .iter()
         .any(|public| domain == *public || domain.ends_with(&format!(".{public}")))
 }
@@ -236,6 +204,7 @@ impl Check<EmailFacts> for Lists<'_> {
                 category: Category::Importante,
                 kind: EmailKind::Outro,
                 reason: "O remetente está na sua lista sempre importante.",
+                code: false,
             }),
             List::AlwaysRemove if scam || self.protected.protects(facts) => {
                 Finding::Signals(vec![LISTED_REMOVE])
@@ -244,6 +213,7 @@ impl Check<EmailFacts> for Lists<'_> {
                 category: Category::PromocoesEAvisos,
                 kind: EmailKind::Outro,
                 reason: "O remetente está na sua lista sempre tirar da caixa.",
+                code: false,
             }),
         }
     }

@@ -11,6 +11,8 @@
 mod answer;
 mod cutoffs;
 pub mod lists;
+pub(crate) mod patterns;
+pub mod protected;
 pub mod security;
 
 use std::fmt;
@@ -75,7 +77,8 @@ pub enum Mark {
     /// counts as a sign of importance.
     Protected,
     /// A technical sign of a scam from layer 1, such as a failed SPF: lets
-    /// the AI's Perigosos through below the cutoff.
+    /// the AI's Perigosos through below the cutoff, and keeps its
+    /// Importante and Promoções e avisos in Vale uma olhada.
     TechnicalScam,
 }
 
@@ -142,6 +145,9 @@ pub struct Decision {
     pub reason: String,
     /// The kind of email (P7).
     pub kind: EmailKind,
+    /// An access or verification code, which leaves the inbox some hours
+    /// after it arrives (RN11, M3-14). Only layer 3 says so.
+    pub code: bool,
 }
 
 impl fmt::Debug for Decision {
@@ -152,6 +158,7 @@ impl fmt::Debug for Decision {
             .field("confidence", &self.confidence)
             .field("reason", &Sensitive::new(&self.reason))
             .field("kind", &self.kind)
+            .field("code", &self.code)
             .finish()
     }
 }
@@ -166,6 +173,8 @@ pub struct Verdict {
     pub kind: EmailKind,
     /// The reason shown to the person.
     pub reason: &'static str,
+    /// An access or verification code (RN11).
+    pub code: bool,
 }
 
 impl Verdict {
@@ -176,6 +185,7 @@ impl Verdict {
             confidence: None,
             reason: self.reason.to_owned(),
             kind: self.kind,
+            code: self.code,
         }
     }
 }

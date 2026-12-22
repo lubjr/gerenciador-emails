@@ -614,6 +614,74 @@ mod tests {
         }
     }
 
+    /// The facts of a case: a full email's own, or for a short case its
+    /// sender, subject and the start of its text, with no headers.
+    fn facts_of(case: &Case) -> EmailFacts {
+        case.facts().unwrap_or_else(|| {
+            EmailFacts::builder()
+                .sender(&case.sender, &case.address)
+                .subject(&case.subject)
+                .text(case.preview.as_deref().unwrap_or_default())
+                .build()
+        })
+    }
+
+    #[test]
+    fn rn10_rn11_the_protected_layer_keeps_money_account_and_codes_in_sight() {
+        use triador_core::triage::protected::Protected;
+        use triador_core::triage::{Check, Finding};
+        let layer = Protected::new();
+        for case in base().iter().filter(|c| c.expected != Category::Perigosos) {
+            let protected = case.expected == Category::Importante
+                && (case.rule.starts_with("RN10") || case.rule.starts_with("RN11"));
+            match layer.check(&facts_of(case), &[]) {
+                Finding::Decides(verdict) => {
+                    assert!(protected, "{} is protected", case.id);
+                    assert_eq!(verdict.category, Category::Importante, "{}", case.id);
+                    assert_eq!(verdict.code, case.rule.starts_with("RN11"), "{}", case.id);
+                }
+                Finding::Nothing => assert!(!protected, "{} is not protected", case.id),
+                Finding::Signals(signals) => panic!("{}: {signals:?}", case.id),
+            }
+        }
+    }
+
+    #[test]
+    fn arq62_the_fake_bill_goes_to_the_ai_and_never_to_importante() {
+        use triador_core::category::EmailKind;
+        use triador_core::triage::lists::{Lists, SenderLists};
+        use triador_core::triage::protected::{MONEY, Protected};
+        use triador_core::triage::security::{IMITATED_SENDER, Security};
+        use triador_core::triage::{AiAnswer, Cutoffs, Triage, decide_with_ai, run};
+        let full = full();
+        let known = known(&full);
+        let security = Security::new(&known);
+        let protected = Protected::new();
+        let lists = SenderLists::new();
+        let layers = Lists::new(&lists, &protected);
+        let case = full.iter().find(|c| c.id == "golpe-boleto-spf").unwrap();
+        let triage = run(&case.facts().unwrap(), &[&security, &layers, &protected]);
+        let Triage::NeedsAi(signals) = triage else {
+            panic!("the fake bill goes to the AI: {triage:?}");
+        };
+        assert_eq!(signals, [IMITATED_SENDER, MONEY]);
+        let answer = |category, confidence| AiAnswer::Usable {
+            category,
+            confidence,
+            reason: "motivo da IA falsa".to_owned(),
+            kind: EmailKind::Dinheiro,
+        };
+        let lands = |category, confidence| {
+            decide_with_ai(answer(category, confidence), &signals, Cutoffs::default()).category
+        };
+        assert_eq!(lands(Category::Perigosos, 0.40), Category::Perigosos);
+        assert_eq!(lands(Category::Importante, 0.95), Category::ValeUmaOlhada);
+        assert_eq!(
+            lands(Category::PromocoesEAvisos, 0.99),
+            Category::ValeUmaOlhada
+        );
+    }
+
     #[test]
     fn short_cases_have_an_address_too() {
         for case in base().iter().filter(|c| c.email.is_none()) {

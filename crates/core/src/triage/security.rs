@@ -8,10 +8,12 @@
 //! counts next to another sign. Two signs from separate evidence, or a
 //! failed check with a request for data, decide Perigosos. One sign goes on to the
 //! next layers and to the AI. The reason says "possível golpe" and never
-//! promises certainty (RN06).
+//! promises certainty (RN06). The words of a request are in the "pedido
+//! de dados" section of `patterns.txt`.
 
-mod lookalike;
+pub(crate) mod lookalike;
 
+use super::patterns::patterns;
 use super::{Check, Finding, Layer, Mark, Signal, Verdict};
 use crate::category::{Category, EmailKind};
 use crate::facts::{EmailFacts, Link, Status, domain};
@@ -48,40 +50,6 @@ pub const DATA_REQUEST: Signal = Signal::new(
     Mark::TechnicalScam,
     "o e-mail pede senha, dados de cartão ou código",
 );
-
-/// Words that ask for a password, card details or a code, compared in
-/// lower case and without accents.
-const REQUESTS: &[&str] = &[
-    "sua senha",
-    "senha atual",
-    "confirme a senha",
-    "informe a senha",
-    "your password",
-    "numero do cartao",
-    "dados do cartao",
-    "cartao de credito",
-    "codigo de seguranca",
-    "cvv",
-    "card number",
-    "security code",
-    "atualize seus dados",
-    "confirme seus dados",
-    "atualize o cadastro",
-    "atualizar o cadastro",
-    "atualize o cartao",
-    "atualizar o cartao",
-    "verify your account",
-    "update your payment",
-    "informe o codigo",
-    "envie o codigo",
-    "send us the code",
-    "faca login",
-    "faca o login",
-    "entre na sua conta",
-    "acesse sua conta",
-    "log in to your account",
-    "sign in to your account",
-];
 
 /// The senders the person knows: those of the lists and those that already
 /// sent an email that passed SPF and DKIM and landed in Importante. The
@@ -254,7 +222,10 @@ fn asks_for_data(facts: &EmailFacts) -> bool {
         facts.subject.expose(),
         facts.text.expose()
     ));
-    REQUESTS.iter().any(|request| text.contains(request))
+    patterns()
+        .requests
+        .iter()
+        .any(|request| text.contains(request.as_str()))
 }
 
 impl Check<EmailFacts> for Security<'_> {
@@ -284,6 +255,7 @@ impl Check<EmailFacts> for Security<'_> {
             category: Category::Perigosos,
             kind: EmailKind::Golpe,
             reason,
+            code: false,
         })
     }
 }
