@@ -10,6 +10,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+html5ever = "0.40.1"
 serde = { version = "1.0.230", features = ["derive"] }
 
 [dev-dependencies]

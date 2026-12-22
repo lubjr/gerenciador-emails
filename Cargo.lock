@@ -4197,6 +4197,7 @@ dependencies = [
 name = "triador-core"
 version = "0.2.0"
 dependencies = [
+ "html5ever",
  "serde",
  "serde_json",
 ]

@@ -11,7 +11,7 @@ Grupos dos e-mails completos: `golpe`, `cobranca`, `promocao-pagamento`, `codigo
 
 Todo endereço, link e domínio de cabeçalho termina em `.example`, que nunca aponta para um site real. O carregador recusa a base se algum não terminar. IPs só das faixas de documentação (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`).
 
-Até o M3-04, o corpo em HTML não vai à IA: o e-mail entra só com remetente e assunto. O corpo em texto vai como começo do texto.
+O começo do texto de um e-mail completo é o texto puro do corpo, lido como o app lê (`triador_core::facts`): sem scripts, estilos e comentários.
 
 ## Antes de rodar (uma vez, no projeto `triador-teste`)
 

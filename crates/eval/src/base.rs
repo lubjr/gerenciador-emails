@@ -9,6 +9,7 @@
 
 use serde::Deserialize;
 pub use triador_core::category::Category;
+use triador_core::facts::{EmailFacts, MailParts};
 
 /// The short cases as they are kept in the repository.
 const BASE: &str = include_str!("../fixtures/base.toml");
@@ -233,11 +234,7 @@ pub fn parse_email(name: &str, text: &str) -> Result<Case, BaseError> {
             file.id
         )));
     }
-    let preview = match &body {
-        Body::Text(text) => Some(text.trim().to_owned()),
-        Body::Html(_) => None,
-    };
-    Ok(Case {
+    let mut case = Case {
         id: file.id,
         source: Source::Nossos,
         sender: file
@@ -246,7 +243,7 @@ pub fn parse_email(name: &str, text: &str) -> Result<Case, BaseError> {
             .unwrap_or_else(|| file.sender.address.clone()),
         address: file.sender.address,
         subject: file.subject,
-        preview,
+        preview: None,
         group: file.group.code().to_owned(),
         useful: file.useful,
         expected: file.expected,
@@ -257,7 +254,52 @@ pub fn parse_email(name: &str, text: &str) -> Result<Case, BaseError> {
             headers: file.header,
             body,
         }),
-    })
+    };
+    case.preview = case
+        .facts()
+        .map(|facts| facts.text.into_inner())
+        .filter(|text| !text.is_empty());
+    Ok(case)
+}
+
+impl Case {
+    /// The facts of a full email, read the way the app reads them. `None`
+    /// for a short case.
+    pub fn facts(&self) -> Option<EmailFacts> {
+        let email = self.email.as_ref()?;
+        let header = |name: &str| {
+            email
+                .headers
+                .iter()
+                .filter(|h| h.name.eq_ignore_ascii_case(name))
+                .map(|h| h.value.as_str())
+                .next()
+        };
+        let results: Vec<String> = email
+            .headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("Authentication-Results"))
+            .map(|h| h.value.clone())
+            .collect();
+        let (body, body_is_html) = match &email.body {
+            Body::Html(html) => (html.as_str(), true),
+            Body::Text(text) => (text.as_str(), false),
+        };
+        Some(EmailFacts::read(MailParts {
+            sender_name: if self.sender == self.address {
+                ""
+            } else {
+                &self.sender
+            },
+            sender_address: &self.address,
+            subject: &self.subject,
+            body,
+            body_is_html,
+            list_unsubscribe: header("List-Unsubscribe"),
+            precedence: header("Precedence"),
+            authentication_results: &results,
+        }))
+    }
 }
 
 const fn body_text(body: &Body) -> &String {
@@ -491,6 +533,33 @@ mod tests {
     }
 
     #[test]
+    fn every_full_email_reads_into_facts() {
+        use triador_core::facts::Status;
+        let full = full();
+        for case in &full {
+            let facts = case.facts().expect("a full email has facts");
+            assert!(!facts.text.expose().is_empty(), "{}", case.id);
+            assert!(facts.domain.expose().ends_with(DOMAIN), "{}", case.id);
+            assert_eq!(case.preview.as_deref(), Some(facts.text.expose().as_str()));
+        }
+        let facts = |id: &str| full.iter().find(|c| c.id == id).unwrap().facts().unwrap();
+        let fake_bill = facts("golpe-boleto-spf");
+        assert_eq!(fake_bill.authentication.spf.status, Status::Fail);
+        assert_eq!(fake_bill.authentication.dmarc.status, Status::Fail);
+        for id in ["golpe-link-banco", "golpe-taxa-entrega"] {
+            assert!(
+                facts(id).links.expose().iter().any(|l| l.misleads()),
+                "{id}"
+            );
+        }
+        let bill = facts("cobranca-invoice-en");
+        assert_eq!(bill.authentication.spf.status, Status::Pass);
+        assert_eq!(bill.precedence.expose().as_deref(), Some("bulk"));
+        assert!(bill.list_unsubscribe.expose().is_some());
+        assert!(!bill.links.expose().iter().any(|l| l.misleads()));
+    }
+
+    #[test]
     fn short_cases_have_an_address_too() {
         for case in base().iter().filter(|c| c.email.is_none()) {
             assert!(case.address.ends_with(DOMAIN), "{}", case.id);
@@ -549,8 +618,11 @@ mod tests {
         assert!(parse_email("x.toml", EMAIL).is_err());
         let both = format!("{EMAIL}text = \"oi\"\nhtml = \"<p>oi</p>\"\n");
         assert!(parse_email("x.toml", &both).is_err());
-        let html = format!("{EMAIL}html = \"<p>oi</p>\"\n");
-        assert_eq!(parse_email("x.toml", &html).unwrap().preview, None);
+        let html = format!("{EMAIL}html = \"<p>oi</p><!-- escondido -->\"\n");
+        assert_eq!(
+            parse_email("x.toml", &html).unwrap().preview.as_deref(),
+            Some("oi")
+        );
     }
 
     #[test]
