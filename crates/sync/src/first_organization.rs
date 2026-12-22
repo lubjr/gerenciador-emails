@@ -3,12 +3,14 @@
 //! progress and a pause, while the person keeps using the mailbox (RF03,
 //! D16, D29).
 //!
-//! The read is the inbox's first delta read, limited to those days: when
-//! it ends, the inbox is synced like any other folder from the same cursor.
-//! Older emails are never read. Emails that arrive meanwhile are the next
-//! changes of the same delta, read by the round once the organization
-//! ends. Until it ends, the round leaves the inbox alone. Nothing here
-//! logs.
+//! The read is the inbox's first delta read, limited to those days, with a
+//! cursor of its own: when it ends, its cursor becomes the inbox's and the
+//! inbox is synced like any other folder from there. Older emails are never
+//! read. While it runs, the round leaves the inbox alone. While it is
+//! paused, the round reads the inbox's emails that arrived since it
+//! started, so the inbox keeps up and only the sorting of the older ones
+//! waits (D29). When it goes on, those emails come back as known ones and
+//! nothing is added twice. Nothing here logs.
 
 use std::future::Future;
 use std::time::Duration;
@@ -79,7 +81,7 @@ pub async fn organize<C: MailConnector, T: Triage>(
         None => {
             let since = now - Duration::from_secs(u64::from(days) * 24 * 60 * 60);
             let total = connector.count_since(&inbox, since).await?;
-            first_organization::start(connection, account, since, total)?
+            first_organization::start(connection, account, since, now, total)?
         }
     };
     let mut run = OrganizationRun {
@@ -94,7 +96,7 @@ pub async fn organize<C: MailConnector, T: Triage>(
         if run.progress.state != OrganizationState::Running {
             return Ok(run);
         }
-        let stored = mirror::cursor(connection, account, FolderRole::Inbox)?;
+        let stored = first_organization::cursor(connection, account)?;
         let cursor = if from_start { None } else { stored };
         let since = cursor.is_none().then_some(started.since);
         let page = match connector.read_changes(&inbox, cursor.as_ref(), since).await {

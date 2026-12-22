@@ -8,10 +8,10 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use triador_connector_api::MessageId;
+use triador_connector_api::{DeltaCursor, MessageId};
 
 use crate::cipher::StoreError;
-use crate::mirror::{AccountId, FolderRole, Page, PageSummary, apply_page_in, date_text};
+use crate::mirror::{AccountId, FolderRole, Page, PageSummary, apply_changes_in, date_text};
 use crate::queue::enqueue_move_in;
 
 /// Where the first organization stands.
@@ -80,28 +80,68 @@ pub fn progress(
 }
 
 /// Starts the first organization of `account` from `since`, expecting
-/// `total` emails. One that already started is left as it is.
+/// `total` emails, at `started_at`. One that already started is left as it
+/// is.
 pub fn start(
     connection: &Connection,
     account: AccountId,
     since: OffsetDateTime,
+    started_at: OffsetDateTime,
     total: u64,
 ) -> Result<Progress, StoreError> {
     let total = i64::try_from(total).map_err(|_| StoreError::BadSize)?;
     connection.execute(
-        "INSERT INTO first_organization (account_id, since, state, done, total)
-         VALUES (?1, ?2, 'running', 0, ?3)
+        "INSERT INTO first_organization (account_id, since, state, done, total, started_at)
+         VALUES (?1, ?2, 'running', 0, ?3, ?4)
          ON CONFLICT (account_id) DO NOTHING",
-        params![account.0, date_text(since)?, total],
+        params![account.0, date_text(since)?, total, date_text(started_at)?],
     )?;
     progress(connection, account)?.ok_or(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows))
 }
 
-/// Whether the inbox still belongs to the first organization: it started
-/// and has not finished. The normal sync leaves the inbox alone until then.
+/// Whether the inbox belongs to the first organization right now: it is
+/// running. The normal sync leaves the inbox alone meanwhile. A paused or
+/// finished organization does not hold it (D29).
 pub fn holds_the_inbox(connection: &Connection, account: AccountId) -> Result<bool, StoreError> {
     Ok(progress(connection, account)?
-        .is_some_and(|progress| progress.state != OrganizationState::Finished))
+        .is_some_and(|progress| progress.state == OrganizationState::Running))
+}
+
+/// While the first organization has not finished, the date from which the
+/// normal sync reads the inbox: when the organization started. The older
+/// emails are the organization's to read. `None` once it finished, or when
+/// it never started.
+pub fn new_emails_since(
+    connection: &Connection,
+    account: AccountId,
+) -> Result<Option<OffsetDateTime>, StoreError> {
+    let started_at: Option<Option<String>> = connection
+        .query_row(
+            "SELECT started_at FROM first_organization
+             WHERE account_id = ?1 AND state <> 'finished'",
+            [account.0],
+            |row| row.get(0),
+        )
+        .optional()?;
+    started_at
+        .flatten()
+        .map(|date| OffsetDateTime::parse(&date, &Rfc3339).map_err(|_| StoreError::BadDate))
+        .transpose()
+}
+
+/// Where the first organization stopped in the inbox's first delta read.
+pub fn cursor(
+    connection: &Connection,
+    account: AccountId,
+) -> Result<Option<DeltaCursor>, StoreError> {
+    let cursor: Option<Option<String>> = connection
+        .query_row(
+            "SELECT cursor FROM first_organization WHERE account_id = ?1",
+            [account.0],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(cursor.flatten().map(DeltaCursor::new))
 }
 
 /// Pauses a running first organization after the page in progress.
@@ -125,13 +165,27 @@ pub fn resume(connection: &Connection, account: AccountId) -> Result<(), StoreEr
 }
 
 /// Marks the first organization finished, with the progress at its total.
+///
+/// Its cursor, at the end of the inbox's first delta read, becomes the
+/// inbox's: the normal sync goes on from it, and the emails that arrived
+/// during a pause, already in the database, come back as known ones.
 pub fn finish(connection: &Connection, account: AccountId) -> Result<(), StoreError> {
-    connection.execute(
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO delta_state (folder_id, cursor)
+         SELECT f.id, o.cursor FROM first_organization o
+         JOIN folders f ON f.account_id = o.account_id AND f.role = 'inbox'
+         WHERE o.account_id = ?1 AND o.state <> 'finished' AND o.cursor IS NOT NULL
+         ON CONFLICT (folder_id) DO UPDATE SET cursor = excluded.cursor",
+        [account.0],
+    )?;
+    transaction.execute(
         "UPDATE first_organization
-         SET state = 'finished', total = max(done, total), done = max(done, total)
+         SET state = 'finished', total = max(done, total), done = max(done, total), cursor = NULL
          WHERE account_id = ?1",
         [account.0],
     )?;
+    transaction.commit()?;
     Ok(())
 }
 
@@ -149,8 +203,9 @@ fn set_state(
 }
 
 /// Writes one inbox page of the first organization in a single
-/// transaction: the page and its cursor, a move for each email the sorting
-/// sends elsewhere, and the progress, which grows by the emails added.
+/// transaction: the page, the organization's cursor, a move for each email
+/// the sorting sends elsewhere, and the progress, which grows by the emails
+/// added.
 pub fn save_page(
     connection: &mut Connection,
     account: AccountId,
@@ -159,15 +214,17 @@ pub fn save_page(
     now: OffsetDateTime,
 ) -> Result<PageSummary, StoreError> {
     let transaction = connection.transaction()?;
-    let summary = apply_page_in(&transaction, account, page)?;
+    let (_, summary) = apply_changes_in(&transaction, account, page)?;
     for (email, role) in moves {
         enqueue_move_in(&transaction, account, email, *role, now)?;
     }
+    // The organization keeps its own cursor: the inbox's is the normal
+    // sync's while the organization is paused.
     transaction.execute(
         "UPDATE first_organization
-         SET done = done + ?2, total = max(total, done + ?2)
+         SET done = done + ?2, total = max(total, done + ?2), cursor = ?3
          WHERE account_id = ?1",
-        params![account.0, summary.added],
+        params![account.0, summary.added, page.cursor.as_str()],
     )?;
     transaction.commit()?;
     Ok(summary)

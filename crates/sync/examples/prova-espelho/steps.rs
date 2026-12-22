@@ -252,9 +252,8 @@ pub async fn sync_command<C: MailConnector, S: Sleep>(
     if summary.inbox_left_to_first_organization {
         let _ = writeln!(
             out,
-            "- {}: fica com a primeira organização, que ainda não terminou ({})",
-            label(FolderRole::Inbox, mirror.names),
-            state_word(progress.state)
+            "- {}: fica com a primeira organização, que está em andamento",
+            label(FolderRole::Inbox, mirror.names)
         );
     }
     for role in &summary.gone {

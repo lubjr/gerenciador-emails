@@ -79,8 +79,8 @@ fn page(ids: &[&str], cursor: &str) -> Page {
 fn starting_twice_keeps_the_first_start() {
     let mailbox = mailbox();
 
-    let first = start(&mailbox.connection, mailbox.account, at(1), 40).unwrap();
-    let again = start(&mailbox.connection, mailbox.account, at(5), 99).unwrap();
+    let first = start(&mailbox.connection, mailbox.account, at(1), at(20), 40).unwrap();
+    let again = start(&mailbox.connection, mailbox.account, at(5), at(20), 99).unwrap();
 
     assert_eq!(first, again);
     assert_eq!(first.state, OrganizationState::Running);
@@ -91,7 +91,7 @@ fn starting_twice_keeps_the_first_start() {
 #[test]
 fn a_page_goes_in_with_its_moves_and_the_progress() {
     let mut mailbox = mailbox();
-    start(&mailbox.connection, mailbox.account, at(1), 3).unwrap();
+    start(&mailbox.connection, mailbox.account, at(1), at(20), 3).unwrap();
 
     let summary = save_page(
         &mut mailbox.connection,
@@ -119,7 +119,7 @@ fn a_page_goes_in_with_its_moves_and_the_progress() {
 #[test]
 fn a_failed_page_keeps_neither_its_moves_nor_its_progress() {
     let mut mailbox = mailbox();
-    start(&mailbox.connection, mailbox.account, at(1), 3).unwrap();
+    start(&mailbox.connection, mailbox.account, at(1), at(20), 3).unwrap();
 
     let result = save_page(
         &mut mailbox.connection,
@@ -143,7 +143,7 @@ fn a_failed_page_keeps_neither_its_moves_nor_its_progress() {
 #[test]
 fn the_total_grows_when_more_arrive_than_were_counted() {
     let mut mailbox = mailbox();
-    start(&mailbox.connection, mailbox.account, at(1), 1).unwrap();
+    start(&mailbox.connection, mailbox.account, at(1), at(20), 1).unwrap();
 
     save_page(
         &mut mailbox.connection,
@@ -163,7 +163,7 @@ fn the_total_grows_when_more_arrive_than_were_counted() {
 #[test]
 fn pausing_resuming_and_finishing() {
     let mailbox = mailbox();
-    start(&mailbox.connection, mailbox.account, at(1), 5).unwrap();
+    start(&mailbox.connection, mailbox.account, at(1), at(20), 5).unwrap();
     let state = |mailbox: &Mailbox| {
         progress(&mailbox.connection, mailbox.account)
             .unwrap()
@@ -172,7 +172,14 @@ fn pausing_resuming_and_finishing() {
 
     pause(&mailbox.connection, mailbox.account).unwrap();
     assert_eq!(state(&mailbox).state, OrganizationState::Paused);
+    // Paused, it lets the normal sync read the inbox from its start (D29).
+    assert!(!holds_the_inbox(&mailbox.connection, mailbox.account).unwrap());
+    assert_eq!(
+        new_emails_since(&mailbox.connection, mailbox.account).unwrap(),
+        Some(at(20))
+    );
     resume(&mailbox.connection, mailbox.account).unwrap();
+    assert!(holds_the_inbox(&mailbox.connection, mailbox.account).unwrap());
     assert_eq!(state(&mailbox).state, OrganizationState::Running);
     finish(&mailbox.connection, mailbox.account).unwrap();
 
@@ -180,6 +187,10 @@ fn pausing_resuming_and_finishing() {
     assert_eq!(finished.state, OrganizationState::Finished);
     assert_eq!((finished.done, finished.total), (5, 5));
     assert!(!holds_the_inbox(&mailbox.connection, mailbox.account).unwrap());
+    assert_eq!(
+        new_emails_since(&mailbox.connection, mailbox.account).unwrap(),
+        None
+    );
     // A finished organization is not paused again.
     pause(&mailbox.connection, mailbox.account).unwrap();
     assert_eq!(state(&mailbox).state, OrganizationState::Finished);
@@ -194,4 +205,64 @@ fn without_a_start_the_inbox_is_not_held() {
         progress(&mailbox.connection, mailbox.account).unwrap(),
         None
     );
+    assert_eq!(
+        new_emails_since(&mailbox.connection, mailbox.account).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn the_organization_keeps_its_own_cursor_until_it_finishes() {
+    let mut mailbox = mailbox();
+    start(&mailbox.connection, mailbox.account, at(1), at(20), 2).unwrap();
+    // The normal sync's read of the new emails during a pause.
+    crate::mirror::apply_page(
+        &mut mailbox.connection,
+        mailbox.account,
+        &Page {
+            folder: FolderRole::Inbox,
+            new_messages: Vec::new(),
+            changes: Vec::new(),
+            cursor: DeltaCursor::new("inbox-new"),
+        },
+    )
+    .unwrap();
+
+    save_page(
+        &mut mailbox.connection,
+        mailbox.account,
+        &page(&["m1", "m2"], "organization-1"),
+        &[],
+        at(20),
+    )
+    .unwrap();
+
+    let inbox = |mailbox: &Mailbox| {
+        crate::mirror::cursor(&mailbox.connection, mailbox.account, FolderRole::Inbox).unwrap()
+    };
+    assert_eq!(
+        cursor(&mailbox.connection, mailbox.account).unwrap(),
+        Some(DeltaCursor::new("organization-1"))
+    );
+    assert_eq!(inbox(&mailbox), Some(DeltaCursor::new("inbox-new")));
+
+    finish(&mailbox.connection, mailbox.account).unwrap();
+
+    // Finished, its cursor is the inbox's.
+    assert_eq!(inbox(&mailbox), Some(DeltaCursor::new("organization-1")));
+    assert_eq!(cursor(&mailbox.connection, mailbox.account).unwrap(), None);
+    // Finishing again leaves the inbox's cursor alone.
+    crate::mirror::apply_page(
+        &mut mailbox.connection,
+        mailbox.account,
+        &Page {
+            folder: FolderRole::Inbox,
+            new_messages: Vec::new(),
+            changes: Vec::new(),
+            cursor: DeltaCursor::new("inbox-later"),
+        },
+    )
+    .unwrap();
+    finish(&mailbox.connection, mailbox.account).unwrap();
+    assert_eq!(inbox(&mailbox), Some(DeltaCursor::new("inbox-later")));
 }

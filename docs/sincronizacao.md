@@ -41,7 +41,10 @@ No primeiro uso, `triador_sync::first_organization::organize` lê e organiza os 
 - O progresso só cresce. Se chegam mais e-mails do que o Outlook contou, o total cresce junto; ao terminar, feitos e total ficam iguais.
 - Pausar vale depois da página em andamento. Retomar segue do cursor guardado, sem duplicar nem triar de novo.
 - Queda de rede, 429 ou novo login param a organização; a próxima chamada segue da última página gravada.
-- Enquanto ela não termina, a rodada deixa a Caixa de Entrada com ela. Ao terminar, a Caixa de Entrada passa para a sincronização normal com o mesmo cursor, e os e-mails que chegaram no meio entram por essa delta.
+- A organização guarda o cursor dela à parte, na tabela `first_organization`, e não no cursor da Caixa de Entrada.
+- Enquanto ela roda, a rodada deixa a Caixa de Entrada com ela.
+- Com ela pausada, a rodada lê a Caixa de Entrada só a partir de quando a organização começou, com o cursor da própria Caixa de Entrada. Os e-mails novos entram no banco, e só a arrumação dos mais antigos espera (D29). O progresso fica onde parou e o `sync_status` mostra `paused`.
+- Ao terminar, o cursor da organização passa a ser o da Caixa de Entrada. Os e-mails que entraram durante a pausa voltam como conhecidos e não entram de novo.
 
 ## Fila de operações
 
