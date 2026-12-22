@@ -4,15 +4,20 @@
 //! callers read what the rules need and pass it in.
 
 pub mod category;
+pub mod facts;
 pub mod sensitive;
 pub mod triage;
 
 #[cfg(test)]
 mod tests {
     /// Every source file of the crate, so the test below sees new ones too.
-    const SOURCES: [(&str, &str); 6] = [
+    const SOURCES: [(&str, &str); 10] = [
         ("lib.rs", include_str!("lib.rs")),
         ("category.rs", include_str!("category.rs")),
+        ("facts.rs", include_str!("facts.rs")),
+        ("facts/auth.rs", include_str!("facts/auth.rs")),
+        ("facts/domain.rs", include_str!("facts/domain.rs")),
+        ("facts/html.rs", include_str!("facts/html.rs")),
         ("sensitive.rs", include_str!("sensitive.rs")),
         ("triage.rs", include_str!("triage.rs")),
         ("triage/answer.rs", include_str!("triage/answer.rs")),
@@ -48,15 +53,16 @@ mod tests {
             .lines()
             .filter(|line| line.starts_with("pub mod "))
             .count();
-        let nested = include_str!("triage.rs")
-            .lines()
+        let nested = [include_str!("triage.rs"), include_str!("facts.rs")]
+            .iter()
+            .flat_map(|text| text.lines())
             .filter(|line| line.starts_with("mod ") && !line.contains("tests"))
             .count();
         assert_eq!(modules, declared + nested);
     }
 
     #[test]
-    fn the_only_dependency_is_serde() {
+    fn the_only_dependencies_are_html5ever_and_serde() {
         let manifest = include_str!("../Cargo.toml");
         let dependencies = manifest
             .split("[dependencies]")
@@ -69,6 +75,6 @@ mod tests {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .collect();
-        assert_eq!(names, ["serde"]);
+        assert_eq!(names, ["html5ever", "serde"]);
     }
 }
