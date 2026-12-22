@@ -31,6 +31,11 @@ impl RefreshTokenVault {
         Self::new(&store)
     }
 
+    /// Whether a sign-in is saved, without reading the token out.
+    pub fn is_saved(&self) -> Result<bool, AuthError> {
+        Ok(self.load()?.is_some())
+    }
+
     /// The refresh token saved by the last sign-in, if any.
     pub(crate) fn load(&self) -> Result<Option<RefreshToken>, AuthError> {
         match self.entry.get_password() {

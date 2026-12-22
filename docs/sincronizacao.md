@@ -71,6 +71,26 @@ O agendador (`triador_sync::schedule`) decide quando as rodadas rodam (RNF14). O
 
 A rodada que o app roda (`MailRound`) confere as pastas, segue a primeira organização enquanto ela não terminou, lê as pastas acompanhadas e roda a fila. A primeira leitura de uma pasta vai só até a data da primeira organização, não pelo histórico inteiro.
 
+## No app
+
+- **Instância única:** abrir o app de novo mostra a janela do que já roda e encerra o segundo (plugin single-instance do Tauri, só no Windows).
+- **Inicialização:** com o arquivo de configuração e um login guardado no cofre, o app abre o banco e liga o agendador. Sem um dos dois, nada roda, e o log diz por quê. O login pela interface é do M7.
+- **Primeira rodada:** a primeira rodada acha a conta (o ID dela na Microsoft, nunca o endereço) e começa a primeira organização antes de ler as pastas. Sem conexão, ela espera como qualquer rodada.
+- **Janela:** abrir a janela pede uma rodada e passa para o ritmo de 1 minuto. Fechar passa para 5 minutos, sem parar o agendador.
+- **`sync_status`:** o comando devolve só números e palavras fixas para o M4: e-mails por pasta, progresso da primeira organização, movimentos pendentes, rodadas feitas e paradas, motivo da última parada, se espera login e quantos e-mails ficaram fora por falha nos detalhes.
+- **Logs:** só contagens.
+
+O arquivo de configuração é `config.json`, na pasta de configuração do app (`%APPDATA%\io.github.lubjr.triador`). Só o `client_id` é obrigatório; o resto tem padrão:
+
+```json
+{
+  "outlook": { "client_id": "<ID do app no Entra>" },
+  "folders": { "look": "Vale uma olhada", "promotions": "Promoções e avisos", "dangerous": "Perigosos" },
+  "first_organization_days": 30,
+  "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 }
+}
+```
+
 ## Testes
 
 Os testes usam a caixa falsa da crate `sync`, só com e-mails inventados. Ela programa quedas de rede, 429, cursor vencido, e-mail sumido e chamadas que nunca respondem, para simular o app fechando no meio.

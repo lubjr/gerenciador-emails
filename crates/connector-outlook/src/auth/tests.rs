@@ -362,3 +362,63 @@ async fn token_endpoint_out_of_reach_is_told_apart() {
 
     assert!(matches!(result, Err(AuthError::TokenUnreachable(_))));
 }
+
+#[tokio::test]
+async fn a_saved_session_resumes_once_on_first_use() {
+    let server = MockServer::start().await;
+    let store = store();
+    RefreshTokenVault::new(&store)
+        .unwrap()
+        .save(&RefreshToken::new("refresh-saved".into()))
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(body_string_contains("refresh_token=refresh-saved"))
+        .respond_with(tokens("access-two", "refresh-two", 3600))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let saved = SavedSession::new(config(&server), &store);
+
+    assert!(saved.is_saved().unwrap());
+    assert_eq!(saved.access_token().await.unwrap().secret(), "access-two");
+    assert_eq!(saved.access_token().await.unwrap().secret(), "access-two");
+}
+
+#[tokio::test]
+async fn a_saved_session_tries_again_after_the_endpoint_was_unreachable() {
+    let server = MockServer::start().await;
+    let store = store();
+    RefreshTokenVault::new(&store)
+        .unwrap()
+        .save(&RefreshToken::new("refresh-saved".into()))
+        .unwrap();
+    let mut unreachable = config(&server);
+    // Nothing listens on port 9 of this machine.
+    unreachable.authority = Url::parse("http://127.0.0.1:9/consumers/").unwrap();
+    let saved = SavedSession::new(unreachable, &store);
+
+    let offline = saved.access_token().await;
+    assert!(matches!(offline, Err(AuthError::TokenUnreachable(_))));
+
+    let back = SavedSession {
+        config: config(&server),
+        ..saved
+    };
+    Mock::given(method("POST"))
+        .respond_with(tokens("access-two", "refresh-two", 3600))
+        .mount(&server)
+        .await;
+    assert_eq!(back.access_token().await.unwrap().secret(), "access-two");
+}
+
+#[tokio::test]
+async fn a_saved_session_without_a_sign_in_asks_for_one() {
+    let server = MockServer::start().await;
+    let saved = SavedSession::new(config(&server), &store());
+
+    assert!(!saved.is_saved().unwrap());
+    assert!(matches!(
+        saved.access_token().await,
+        Err(AuthError::NotSignedIn)
+    ));
+}

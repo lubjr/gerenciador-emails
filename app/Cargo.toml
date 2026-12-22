@@ -10,13 +10,28 @@ repository.workspace = true
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tauri = { version = "2.13.1", features = ["tray-icon"] }
+tokio = { version = "1.54.2", features = ["sync"] }
 tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
+# The sync, without deleting for good: that feature stays off in the app.
+triador-connector-api = { path = "../crates/connector-api" }
+triador-connector-outlook = { path = "../crates/connector-outlook" }
+triador-store = { path = "../crates/store" }
+triador-sync = { path = "../crates/sync" }
+
+# The app runs on Windows only. Elsewhere the plugin would bring zbus, whose
+# parts RustSec lists as unmaintained.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2.5.5"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+time = { version = "0.3.55", features = ["parsing"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
 triador-core = { path = "../crates/core" }
 
 [lints]

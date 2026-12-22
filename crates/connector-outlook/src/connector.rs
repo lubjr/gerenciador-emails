@@ -23,7 +23,7 @@ use triador_connector_api::{
     MessageDetails, MessageId, MoveOutcome, OffsetDateTime, SystemFolder,
 };
 
-use crate::auth::{AuthError, Session};
+use crate::auth::{AuthError, SavedSession, Session};
 use crate::delta;
 use crate::graph::{GraphClient, GraphError, GraphRequest, segment};
 use crate::message::read_messages;
@@ -37,6 +37,12 @@ pub trait TokenSource: Send + Sync {
 impl TokenSource for Mutex<Session> {
     async fn access_token(&self) -> Result<AccessToken, AuthError> {
         self.lock().await.access_token().await.cloned()
+    }
+}
+
+impl TokenSource for SavedSession {
+    async fn access_token(&self) -> Result<AccessToken, AuthError> {
+        SavedSession::access_token(self).await
     }
 }
 
@@ -421,6 +427,24 @@ impl<T: TokenSource> OutlookConnector<T> {
                 .as_str()
                 .is_some_and(|value| value.trim().eq_ignore_ascii_case(wanted))
         }))
+    }
+
+    /// The signed-in account's ID at Microsoft: stable, and not its
+    /// address, so the database can tell accounts apart without keeping
+    /// who the person is.
+    pub async fn account_id(&self) -> ConnectorResult<String> {
+        let token = self.token().await?;
+        let me = GraphRequest::get("me?$select=id");
+        let answer = self
+            .graph
+            .send(&token, &me)
+            .await
+            .map_err(connector_error)?;
+        answer["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| ConnectorError::Unexpected("an account without an ID".into()))
     }
 
     async fn token(&self) -> ConnectorResult<AccessToken> {

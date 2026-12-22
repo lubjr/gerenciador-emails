@@ -119,7 +119,15 @@ impl Default for Rhythm {
 /// One sync round, as the scheduler runs it.
 pub trait Round {
     /// Runs one round.
-    fn run(&mut self) -> impl Future<Output = Result<(), SyncError>> + Send;
+    fn run(&mut self) -> impl Future<Output = Result<RoundReport, SyncError>> + Send;
+}
+
+/// What a round that ended well tells the scheduler, in counts only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoundReport {
+    /// New emails whose details failed on their own and stay out of the
+    /// mirror.
+    pub failed_details: u32,
 }
 
 /// What the app tells the scheduler.
@@ -161,6 +169,9 @@ pub struct SchedulerState {
     pub last_stop: Option<LastStop>,
     /// Whether rounds wait for the person to sign in again.
     pub waiting_for_sign_in: bool,
+    /// New emails left out of the mirror since the app started, because
+    /// their details failed on their own.
+    pub failed_details: u64,
 }
 
 /// What the app keeps to steer a running scheduler.
@@ -179,6 +190,11 @@ impl SchedulerHandle {
     /// The state published after the last round.
     pub fn state(&self) -> SchedulerState {
         *self.state.borrow()
+    }
+
+    /// A receiver that wakes each time the state changes.
+    pub fn subscribe(&self) -> watch::Receiver<SchedulerState> {
+        self.state.clone()
     }
 }
 
@@ -229,8 +245,9 @@ impl<R: Round, K: Clock> Scheduler<R, K> {
             let outcome = self.round.run().await;
             let mut wait = self.interval();
             match outcome {
-                Ok(()) => {
+                Ok(report) => {
                     state.rounds_done += 1;
+                    state.failed_details += u64::from(report.failed_details);
                     state.last_stop = None;
                     retries = 0;
                 }
@@ -389,7 +406,7 @@ where
     T: Triage + Send + Sync,
     K: Clock + Send + Sync,
 {
-    async fn run(&mut self) -> Result<(), SyncError> {
+    async fn run(&mut self) -> Result<RoundReport, SyncError> {
         let now = self.clock.now();
         prepare_folders(
             &self.connector,
@@ -398,7 +415,7 @@ where
             &self.names,
         )
         .await?;
-        organize(
+        let organized = organize(
             &self.connector,
             &self.triage,
             &mut self.connection,
@@ -411,7 +428,8 @@ where
         // organization, not over its whole history.
         let since = first_organization::progress(&self.connection, self.account)?
             .map(|progress| progress.since);
-        sync_folders(&self.connector, &mut self.connection, self.account, since).await?;
+        let synced =
+            sync_folders(&self.connector, &mut self.connection, self.account, since).await?;
         run_queue(
             &self.connector,
             &self.clock,
@@ -420,7 +438,13 @@ where
             self.clock.now(),
         )
         .await?;
-        Ok(())
+        let failed_details = synced
+            .folders
+            .iter()
+            .map(|(_, folder)| folder.failed_details)
+            .sum::<u32>()
+            + organized.failed_details;
+        Ok(RoundReport { failed_details })
     }
 }
 

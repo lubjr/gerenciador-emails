@@ -49,8 +49,10 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Shows the window, creating it again if it was closed.
+/// Shows the window, creating it again if it was closed, and asks the sync
+/// for a round.
 pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
+    crate::sync::window_opened(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -78,7 +80,7 @@ pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
 
 /// Keeps the app running when the last window closes. Only an exit with a
 /// code, such as "Sair" in the tray, ends it.
-pub fn on_run_event<R: Runtime>(_app: &AppHandle<R>, event: RunEvent) {
+pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
     match event {
         RunEvent::ExitRequested {
             code: None, api, ..
@@ -92,6 +94,7 @@ pub fn on_run_event<R: Runtime>(_app: &AppHandle<R>, event: RunEvent) {
             ..
         } if label == MAIN_WINDOW => {
             tracing::info!("window and webview destroyed");
+            crate::sync::window_closed(app);
         }
         _ => {}
     }

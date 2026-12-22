@@ -12,18 +12,20 @@ use super::*;
 struct ScriptedRound {
     started: Instant,
     starts: Arc<Mutex<Vec<u64>>>,
-    script: VecDeque<Result<(), SyncError>>,
+    script: VecDeque<Result<RoundReport, SyncError>>,
     lasts: Duration,
 }
 
 impl Round for ScriptedRound {
-    async fn run(&mut self) -> Result<(), SyncError> {
+    async fn run(&mut self) -> Result<RoundReport, SyncError> {
         self.starts
             .lock()
             .unwrap()
             .push(self.started.elapsed().as_secs());
         tokio::time::sleep(self.lasts).await;
-        self.script.pop_front().unwrap_or(Ok(()))
+        self.script
+            .pop_front()
+            .unwrap_or(Ok(RoundReport::default()))
     }
 }
 
@@ -46,7 +48,7 @@ impl Run {
     }
 }
 
-fn start(window_open: bool, script: Vec<Result<(), SyncError>>, lasts: Duration) -> Run {
+fn start(window_open: bool, script: Vec<Result<RoundReport, SyncError>>, lasts: Duration) -> Run {
     let starts = Arc::new(Mutex::new(Vec::new()));
     let round = ScriptedRound {
         started: Instant::now(),
@@ -194,6 +196,20 @@ async fn the_state_counts_rounds_done_and_stopped() {
     let state = run.handle.state();
     assert_eq!((state.rounds_done, state.rounds_stopped), (2, 1));
     assert_eq!(state.last_stop, None);
+    run.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_state_adds_up_the_details_that_failed() {
+    let script = vec![
+        Ok(RoundReport { failed_details: 2 }),
+        Ok(RoundReport { failed_details: 1 }),
+    ];
+    let run = start(true, script, Duration::ZERO);
+
+    wait(70).await;
+
+    assert_eq!(run.handle.state().failed_details, 3);
     run.stop().await;
 }
 
