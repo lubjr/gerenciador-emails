@@ -4,6 +4,7 @@ pub mod first_organization;
 pub mod folders;
 pub mod queue;
 pub mod round;
+pub mod schedule;
 
 #[cfg(test)]
 mod fake_mailbox;
