@@ -99,6 +99,25 @@ jobs:
       # Vulnerabilidades, licenças, crates duplicadas e origem das crates (deny.toml).
       - name: Check dependencies
         run: cargo deny --all-features check
+      # Os avisos do zbus estão ignorados no deny.toml porque ele não entra no
+      # build do Windows. Este passo reprova se passar a entrar.
+      - name: zbus outside the Windows build
+        shell: bash
+        run: |
+          if ! out=$(cargo tree -i zbus --target x86_64-pc-windows-msvc -e normal --all-features 2>"$RUNNER_TEMP/tree-err.txt"); then
+            if grep -q "did not match any packages" "$RUNNER_TEMP/tree-err.txt"; then
+              echo "zbus não está no Cargo.lock."
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/tree-err.txt"
+            exit 1
+          fi
+          if [ -n "$out" ]; then
+            echo "$out"
+            echo "::error::zbus entrou no build do Windows; revise as exceções do zbus no deny.toml."
+            exit 1
+          fi
+          echo "zbus fora do build do Windows."
 
   installer:
     name: Installer (Windows)
