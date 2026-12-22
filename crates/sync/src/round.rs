@@ -18,6 +18,7 @@ use triador_connector_api::{
     ConnectorError, DeltaCursor, FolderId, MailConnector, MessageChange, MessageDetails, MessageId,
     OffsetDateTime,
 };
+use triador_store::first_organization;
 use triador_store::mirror::{self, AccountId, FolderRole, Page};
 use triador_store::{Connection, StoreError};
 
@@ -31,6 +32,9 @@ pub struct RoundSummary {
     /// Followed folders the provider no longer has, such as one the person
     /// deleted. The round goes on with the others.
     pub gone: Vec<FolderRole>,
+    /// Whether the inbox was left to the first organization, which reads
+    /// and sorts it until it finishes.
+    pub inbox_left_to_first_organization: bool,
 }
 
 /// What a round did in one folder, in counts only.
@@ -130,6 +134,9 @@ impl From<ConnectorError> for SyncError {
 /// expired, to the emails that arrived at or after it, such as the 30 days
 /// of the first organization. A stored cursor already carries its limit.
 ///
+/// While the first organization runs, the inbox is left to it, so no
+/// email there goes in without being sorted.
+///
 /// The round stops at the first error that stops the provider or the
 /// database, with every page before it saved. A folder the provider no
 /// longer has is skipped and listed in [`RoundSummary::gone`].
@@ -140,7 +147,12 @@ pub async fn sync_folders<C: MailConnector>(
     since: Option<OffsetDateTime>,
 ) -> Result<RoundSummary, SyncError> {
     let mut summary = RoundSummary::default();
+    let first_organization_runs = first_organization::holds_the_inbox(connection, account)?;
     for role in FolderRole::ALL {
+        if role == FolderRole::Inbox && first_organization_runs {
+            summary.inbox_left_to_first_organization = true;
+            continue;
+        }
         let Some(folder) = mirror::folder(connection, account, role)? else {
             summary.not_set_up.push(role);
             continue;
@@ -281,50 +293,17 @@ impl<C: MailConnector> FolderReader<'_, C> {
         }
     }
 
-    /// The details of the emails on the page the database does not have,
-    /// in one call. An email gone since the delta is left out: its change
-    /// is skipped, and a later delta shows it left. An email whose details
-    /// failed on their own is left out and counted. A dropped connection, a
-    /// wait asked by the provider or a sign-in request stop the round, as
-    /// does a failure of the whole call.
     async fn new_details(
         &self,
         changes: &[MessageChange],
         summary: &mut FolderSummary,
     ) -> Result<Vec<MessageDetails>, Stop> {
-        let mut unknown: Vec<MessageId> = Vec::new();
-        for change in changes {
-            if let MessageChange::Present { id, .. } = change
-                && !unknown.contains(id)
-                && !mirror::is_known(self.connection, self.account, id)?
-            {
-                unknown.push(id.clone());
-            }
-        }
-        if unknown.is_empty() {
-            return Ok(Vec::new());
-        }
-        summary.detail_reads += 1;
-        let answers = self.connector.read_details(&unknown).await?;
-        if answers.len() != unknown.len() {
-            return Err(Stop::Round(SyncError::Provider(
-                ConnectorError::Unexpected("details for a different number of emails".into()),
-            )));
-        }
-        let mut details = Vec::with_capacity(answers.len());
-        for answer in answers {
-            match answer {
-                Ok(email) => details.push(email),
-                Err(ConnectorError::NotFound) => {}
-                Err(
-                    error @ (ConnectorError::Offline
-                    | ConnectorError::RateLimited { .. }
-                    | ConnectorError::SignInNeeded),
-                ) => return Err(Stop::Round(error.into())),
-                Err(_) => summary.failed_details += 1,
-            }
-        }
-        Ok(details)
+        let read = read_new_details(self.connector, self.connection, self.account, changes)
+            .await
+            .map_err(Stop::Round)?;
+        summary.detail_reads += u32::from(read.asked);
+        summary.failed_details += read.failed;
+        Ok(read.details)
     }
 
     fn save(
@@ -348,6 +327,67 @@ impl<C: MailConnector> FolderReader<'_, C> {
         summary.unknown += saved.unknown;
         Ok(())
     }
+}
+
+/// The details a page needed.
+pub(crate) struct NewDetails {
+    /// The details read, one per new email still there.
+    pub(crate) details: Vec<MessageDetails>,
+    /// Whether the provider was asked.
+    pub(crate) asked: bool,
+    /// New emails whose details failed on their own.
+    pub(crate) failed: u32,
+}
+
+/// The details of the emails on the page the database does not have, in
+/// one call. An email gone since the delta is left out: its change is
+/// skipped, and a later delta shows it left. An email whose details failed
+/// on their own is left out and counted. A dropped connection, a wait
+/// asked by the provider or a sign-in request stop the caller, as does a
+/// failure of the whole call.
+pub(crate) async fn read_new_details<C: MailConnector>(
+    connector: &C,
+    connection: &Connection,
+    account: AccountId,
+    changes: &[MessageChange],
+) -> Result<NewDetails, SyncError> {
+    let mut unknown: Vec<MessageId> = Vec::new();
+    for change in changes {
+        if let MessageChange::Present { id, .. } = change
+            && !unknown.contains(id)
+            && !mirror::is_known(connection, account, id)?
+        {
+            unknown.push(id.clone());
+        }
+    }
+    let mut read = NewDetails {
+        details: Vec::new(),
+        asked: false,
+        failed: 0,
+    };
+    if unknown.is_empty() {
+        return Ok(read);
+    }
+    read.asked = true;
+    let answers = connector.read_details(&unknown).await?;
+    if answers.len() != unknown.len() {
+        return Err(SyncError::Provider(ConnectorError::Unexpected(
+            "details for a different number of emails".into(),
+        )));
+    }
+    for answer in answers {
+        match answer {
+            Ok(email) => read.details.push(email),
+            Err(ConnectorError::NotFound) => {}
+            Err(
+                error @ (ConnectorError::Offline
+                | ConnectorError::RateLimited { .. }
+                | ConnectorError::SignInNeeded),
+            ) => return Err(error.into()),
+            Err(_) => read.failed += 1,
+        }
+    }
+    Ok(read)
 }
 
 #[cfg(test)]

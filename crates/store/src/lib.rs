@@ -5,6 +5,7 @@
 //! credential vault.
 
 mod cipher;
+pub mod first_organization;
 mod migrations;
 pub mod mirror;
 pub mod queue;

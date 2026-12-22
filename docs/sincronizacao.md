@@ -30,6 +30,19 @@ Antes da primeira rodada, e antes de cada rodada depois dela, `triador_sync::fol
 
 A pasta é lida de novo do começo. Enquanto essa leitura não termina, cada página é gravada com o cursor vencido, então uma rodada cortada no meio recomeça a leitura do começo. No fim, o que o Outlook tinha naquela pasta e não voltou é marcado como fora das pastas acompanhadas, e só então o cursor novo é gravado. Ler de novo não duplica nenhum e-mail.
 
+## Primeira organização
+
+No primeiro uso, `triador_sync::first_organization::organize` lê e organiza os e-mails da Caixa de Entrada dos últimos 30 dias (`DEFAULT_DAYS`, um valor de configuração), enquanto a pessoa usa a caixa:
+
+- Na primeira vez, guarda a data de início (agora menos 30 dias) e o total esperado, pela contagem do Outlook com a mesma data.
+- Lê a Caixa de Entrada por delta, a partir dessa data. E-mails mais antigos nunca são lidos.
+- Cada e-mail novo passa pela porta de triagem (`Triage`). No M2 ela deixa todos na Caixa de Entrada (`KeepInInbox`); o motor do M3 entra no lugar. O que a triagem manda para outra pasta vai para a fila de operações.
+- Cada página entra no banco junto com os movimentos dela e o progresso (feitos e total), numa transação só. Um e-mail nunca fica gravado sem ter passado pela triagem.
+- O progresso só cresce. Se chegam mais e-mails do que o Outlook contou, o total cresce junto; ao terminar, feitos e total ficam iguais.
+- Pausar vale depois da página em andamento. Retomar segue do cursor guardado, sem duplicar nem triar de novo.
+- Queda de rede, 429 ou novo login param a organização; a próxima chamada segue da última página gravada.
+- Enquanto ela não termina, a rodada deixa a Caixa de Entrada com ela. Ao terminar, a Caixa de Entrada passa para a sincronização normal com o mesmo cursor, e os e-mails que chegaram no meio entram por essa delta.
+
 ## Fila de operações
 
 Mover um e-mail no app muda a pasta mostrada na hora e grava a operação na fila, na mesma transação (`triador_store::queue::enqueue_move`). O Outlook recebe depois, pelo executor (`triador_sync::queue::run_queue`), que roda depois de uma rodada que terminou, em ordem, da operação mais antiga para a mais nova.

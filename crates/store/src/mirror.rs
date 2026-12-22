@@ -274,14 +274,25 @@ pub fn apply_page(
     page: &Page,
 ) -> Result<PageSummary, StoreError> {
     let transaction = connection.transaction()?;
-    let folder =
-        folder_row(&transaction, account, page.folder)?.ok_or(StoreError::UnknownFolder)?;
+    let summary = apply_page_in(&transaction, account, page)?;
+    transaction.commit()?;
+    Ok(summary)
+}
+
+/// [`apply_page`] inside a transaction the caller commits, so other writes
+/// can go in with the page.
+pub(crate) fn apply_page_in(
+    transaction: &Transaction<'_>,
+    account: AccountId,
+    page: &Page,
+) -> Result<PageSummary, StoreError> {
+    let folder = folder_row(transaction, account, page.folder)?.ok_or(StoreError::UnknownFolder)?;
     let mut summary = PageSummary::default();
     // The details were read after the delta, so they say where an email
     // added here is now better than the delta does.
     let mut added = HashSet::new();
     for message in &page.new_messages {
-        if insert_email(&transaction, account, message, folder)? {
+        if insert_email(transaction, account, message, folder)? {
             summary.added += 1;
             added.insert(message.id.as_str());
         }
@@ -291,20 +302,20 @@ pub fn apply_page(
             MessageChange::Present { id, .. } if added.contains(id.as_str()) => {}
             MessageChange::Present { id, folder: at } => {
                 // A folder the app doesn't follow: the email is outside them.
-                let Some(at) = folder_row_by_provider(&transaction, account, at)? else {
-                    if left(&transaction, account, id, folder)? {
+                let Some(at) = folder_row_by_provider(transaction, account, at)? else {
+                    if left(transaction, account, id, folder)? {
                         summary.left += 1;
                     }
                     continue;
                 };
-                match present(&transaction, account, id, at)? {
+                match present(transaction, account, id, at)? {
                     Some(true) => summary.moved += 1,
                     Some(false) => {}
                     None => summary.unknown += 1,
                 }
             }
             MessageChange::Removed { id } => {
-                if left(&transaction, account, id, folder)? {
+                if left(transaction, account, id, folder)? {
                     summary.left += 1;
                 }
             }
@@ -315,7 +326,6 @@ pub fn apply_page(
          ON CONFLICT (folder_id) DO UPDATE SET cursor = excluded.cursor",
         params![folder, page.cursor.as_str()],
     )?;
-    transaction.commit()?;
     Ok(summary)
 }
 

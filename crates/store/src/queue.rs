@@ -7,7 +7,7 @@
 //! marked done, so the next delta does not take the move for the person's
 //! own (RF05, in M6). Nothing here logs.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use time::OffsetDateTime;
 use triador_connector_api::{FolderId, MessageId};
 
@@ -64,6 +64,19 @@ pub fn enqueue_move(
     now: OffsetDateTime,
 ) -> Result<Option<OperationId>, StoreError> {
     let transaction = connection.transaction()?;
+    let queued = enqueue_move_in(&transaction, account, email, role, now)?;
+    transaction.commit()?;
+    Ok(queued)
+}
+
+/// [`enqueue_move`] inside a transaction the caller commits.
+pub(crate) fn enqueue_move_in(
+    transaction: &Transaction<'_>,
+    account: AccountId,
+    email: &MessageId,
+    role: FolderRole,
+    now: OffsetDateTime,
+) -> Result<Option<OperationId>, StoreError> {
     let to: i64 = transaction
         .query_row(
             "SELECT id FROM folders WHERE account_id = ?1 AND role = ?2",
@@ -94,7 +107,6 @@ pub fn enqueue_move(
         "UPDATE emails SET shown_folder_id = ?2 WHERE id = ?1",
         params![row, to],
     )?;
-    transaction.commit()?;
     Ok(Some(OperationId(operation)))
 }
 
