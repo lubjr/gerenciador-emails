@@ -15,7 +15,7 @@ O e-mail passa pelas camadas nesta ordem. A primeira que decide encerra a triage
 | 5 | Regras locais | M3-09 |
 | 6 | IA | M3-10 |
 
-As camadas 1 e 2 já estão prontas (abaixo); as camadas 3 a 5 ainda estão vazias.
+As camadas 1 a 3 já estão prontas (abaixo); as camadas 4 e 5 ainda estão vazias.
 
 Um sinal é uma frase curta escrita pelo app, nunca texto do e-mail. Ele pode ter uma marca:
 
@@ -47,6 +47,24 @@ Conhecidos são os remetentes das listas e os que já mandaram e-mail aprovado n
 - Domínio de e-mail público (gmail.com, outlook.com, uol.com.br e afins) só entra como endereço, senão o "sempre importante" de um amigo valeria para todo mundo.
 - Os remetentes das duas listas entram nos conhecidos da camada 1.
 
+## Camada 3: assuntos protegidos e códigos
+
+As expressões ficam em `crates/core/src/triage/patterns.txt`, para o PO revisar sem ler código. Elas valem sem diferença de acento e de maiúsculas, como palavra inteira, no assunto ou nos primeiros 400 caracteres do texto. São frases curtas e não palavras soltas: "boleto" sozinho pegaria "5% no boleto", e "fatura do" pegaria "parcele na fatura do cartão". Cada frase passa pela pergunta "ela aparece inteira numa promoção?".
+
+A seção "não protege" lista trechos de promoção que contêm uma frase protegida, como "garanta seus ingressos" e "sem cobrança de". O trecho é tirado do texto antes da comparação: "Garanta seus ingressos do show" não é protegido, e "Seus ingressos do show seguem anexos" continua.
+
+- **Dinheiro:** boleto, fatura, cobrança, nota fiscal, pagamento feito ou pendente, PIX recebido ou enviado, ingressos comprados, invoice, receipt, payment, alerta de custo. Decide Importante e nunca vai para a quarentena (RN10).
+- **Conta:** uma ação na conta da pessoa: senha alterada, novo acesso, conta ou cartão vinculado, domínio vencendo. Palavras de alerta soltas, como golpe ou fraude, não contam, então o aviso genérico de golpe mandado como campanha não é protegido (D21). Decide Importante e nunca vai para a quarentena.
+- **Código:** código de acesso ou de verificação. Decide Importante e marca o e-mail como código, que sai da caixa algumas horas depois (RN11, M3-14). "Código de confirmação" não entra, porque também é o de uma reserva. Um código vem antes de dinheiro: a RN10 deixa os códigos para a RN11.
+
+Promoção que só cita a forma de pagamento ("10% no PIX") não é protegida.
+
+Nada é protegido quando a camada 1 decidiu Perigosos. Com um sinal técnico de golpe da camada 1, a camada 3 também não decide: só dá o sinal dela e a IA decide, com as regras abaixo. Assim o boleto falso em nome de um banco conhecido nunca vai para Importante.
+
+"Sempre tirar da caixa" pergunta à camada 3 antes de decidir. Um código também conta, para ficar à vista enquanto vale.
+
+O mesmo arquivo guarda as frases de pedido de dados da camada 1 e os domínios de e-mail público das listas.
+
 ## Regras sobre a resposta da IA
 
 | A IA disse | Vai para | Quando |
@@ -54,9 +72,10 @@ Conhecidos são os remetentes das listas e os que já mandaram e-mail aprovado n
 | Perigosos | Perigosos | com sinal técnico de golpe, mesmo com "sempre importante" ou assunto protegido (RN03, Arq 6.2) |
 | Perigosos | Perigosos | com confiança de pelo menos o corte e nenhum assunto protegido |
 | Perigosos | Vale uma olhada | nos outros casos (RN01, RN10) |
-| Promoções e avisos | Promoções e avisos | com confiança de pelo menos o corte e nenhum sinal de importância (RN01) |
+| Promoções e avisos | Promoções e avisos | com confiança de pelo menos o corte, nenhum sinal de importância (RN01) e nenhum sinal técnico de golpe |
 | Promoções e avisos | Vale uma olhada | nos outros casos (RN01, RN10) |
-| Importante | Importante | sempre |
+| Importante | Importante | sem sinal técnico de golpe |
+| Importante | Vale uma olhada | com sinal técnico de golpe (boleto falso, Arq 6.2) |
 | Vale uma olhada | Vale uma olhada | sempre |
 
 Resposta que não deu para usar (bloqueada, cortada, fora do esquema ou com confiança fora de 0 a 1) vai para Vale uma olhada.

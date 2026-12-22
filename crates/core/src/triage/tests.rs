@@ -51,6 +51,7 @@ const fn verdict(category: Category) -> Verdict {
         category,
         kind: EmailKind::Outro,
         reason: "motivo do app",
+        code: false,
     }
 }
 
@@ -319,4 +320,30 @@ fn signals_say_what_they_mark() {
     assert_eq!(BULK.layer(), Layer::Headers);
     assert_eq!(BULK.mark(), Mark::Plain);
     assert_eq!(BULK.text(), "tem link de descadastro");
+}
+
+#[test]
+fn arq62_with_a_technical_sign_the_ais_importante_stays_in_sight() {
+    for signals in [&[SPF][..], &[LISTED, SPF], &[BILL, SPF]] {
+        assert_eq!(
+            lands(Category::Importante, 0.99, signals),
+            Category::ValeUmaOlhada
+        );
+        assert_eq!(
+            lands(Category::PromocoesEAvisos, 0.99, signals),
+            Category::ValeUmaOlhada
+        );
+    }
+    assert_eq!(
+        lands(Category::Importante, 0.99, &[BILL]),
+        Category::Importante
+    );
+}
+
+#[test]
+fn only_the_protected_layer_marks_a_code() {
+    let decision = decide_with_ai(ai(Category::Importante, 0.9), &[], Cutoffs::default());
+    assert!(!decision.code);
+    let unclear = decide_with_ai(AiAnswer::Unusable, &[], Cutoffs::default());
+    assert!(!unclear.code);
 }

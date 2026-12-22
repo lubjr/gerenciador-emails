@@ -53,9 +53,12 @@ impl std::fmt::Debug for AiAnswer {
 ///   least the cutoff with no protected subject. A technical sign wins over
 ///   everything, "sempre importante" included (RN03), because a fake bill
 ///   is the most common scam (Arq 6.2).
-/// - Promoções e avisos needs a confidence of at least the cutoff and no
-///   sign of importance (RN01). A protected subject is a sign of importance,
-///   so it never goes there (RN10).
+/// - Promoções e avisos needs a confidence of at least the cutoff, no
+///   sign of importance (RN01) and no technical sign of a scam. A protected
+///   subject is a sign of importance, so it never goes there (RN10).
+/// - Importante stays Importante, unless there is a technical sign of a
+///   scam: a fake bill the AI took for a real one then goes to Vale uma
+///   olhada, never to Importante nor to Promoções e avisos.
 /// - Everything else that would leave the inbox goes to Vale uma olhada,
 ///   and so does an answer that can't be used.
 pub fn decide_with_ai(answer: AiAnswer, signals: &[Signal], cutoffs: Cutoffs) -> Decision {
@@ -78,13 +81,14 @@ pub fn decide_with_ai(answer: AiAnswer, signals: &[Signal], cutoffs: Cutoffs) ->
         Category::Perigosos if scam || (confidence >= cutoffs.danger() && !protected) => {
             Category::Perigosos
         }
-        Category::PromocoesEAvisos if confidence >= cutoffs.promotions() && !important => {
+        Category::PromocoesEAvisos if confidence >= cutoffs.promotions() && !important && !scam => {
             Category::PromocoesEAvisos
         }
-        Category::Importante => Category::Importante,
-        Category::ValeUmaOlhada | Category::PromocoesEAvisos | Category::Perigosos => {
-            Category::ValeUmaOlhada
-        }
+        Category::Importante if !scam => Category::Importante,
+        Category::Importante
+        | Category::ValeUmaOlhada
+        | Category::PromocoesEAvisos
+        | Category::Perigosos => Category::ValeUmaOlhada,
     };
     Decision {
         category,
@@ -92,6 +96,7 @@ pub fn decide_with_ai(answer: AiAnswer, signals: &[Signal], cutoffs: Cutoffs) ->
         confidence: Some(confidence),
         reason,
         kind,
+        code: false,
     }
 }
 
@@ -102,5 +107,6 @@ fn unclear() -> Decision {
         confidence: None,
         reason: UNCLEAR.to_owned(),
         kind: EmailKind::Outro,
+        code: false,
     }
 }

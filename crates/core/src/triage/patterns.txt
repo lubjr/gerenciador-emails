@@ -1,0 +1,254 @@
+# Padrões da triagem (Arq 6.1).
+#
+# Este arquivo é lido pelo app na compilação. Cada linha de uma seção é uma
+# expressão. Maiúsculas e acentos não importam: "Cobrança da" e "cobranca da"
+# são a mesma expressão. Linhas que começam com # são comentários.
+#
+# Nas seções de assunto protegido e de código, a expressão vale quando
+# aparece inteira, como palavra, no assunto ou no começo do texto do e-mail.
+# Por isso as expressões são frases curtas, e não palavras soltas: "boleto"
+# sozinho pegaria a promoção "5% no boleto", que não é protegida (RN10).
+
+[dinheiro]
+# Pagamento, cobrança, boleto, fatura, nota fiscal e PIX (RN10, D21).
+# Nunca vai para a quarentena. Cada expressão passou pela pergunta "ela
+# aparece inteira numa promoção?": "fatura do" pegaria "parcele na fatura
+# do cartão", e "nota fiscal" sozinha pegaria "produtos com nota fiscal".
+seu boleto chegou
+seu boleto do
+seu boleto está
+seu boleto vence
+segue o boleto
+segue seu boleto
+segue o seu boleto
+boleto do mês
+boleto do condomínio
+boleto referente
+boleto em aberto
+boleto em atraso
+boleto vencido
+boleto vence
+segunda via do boleto
+segunda via da fatura
+segunda via da conta
+linha digitável
+sua fatura
+fatura fechou
+fatura disponível
+fatura vence
+fatura em aberto
+sua cobrança
+nova cobrança
+cobrança do
+cobrança da
+cobrança disponível
+cobrança pendente
+aviso de cobrança
+sua nota fiscal
+nota fiscal eletrônica
+nota fiscal do seu pedido
+nota fiscal da sua compra
+nota fiscal emitida
+nota fiscal de serviço
+segue a nota fiscal
+nf-e
+danfe
+você fez um pagamento
+pagamento feito
+pagamento realizado
+pagamento efetuado
+pagamento confirmado
+seu pagamento foi aprovado
+pagamento recebido
+recebemos seu pagamento
+recebemos o seu pagamento
+pagamento pendente
+pagamento em aberto
+pagamento recusado
+pagamento não aprovado
+comprovante de pagamento
+você recebeu um pix
+você enviou um pix
+pix recebido de
+pix enviado para
+comprovante do pix
+comprovante de pix
+seus ingressos do
+seus ingressos estão
+seus ingressos chegaram
+seus ingressos seguem
+ingresso confirmado
+ingressos confirmados
+your invoice
+invoice for
+invoice is
+new invoice
+your receipt
+receipt from
+receipt for
+payment received
+payment confirmation
+payment confirmed
+payment failed
+payment is due
+payment due
+thanks for your payment
+thank you for your payment
+# Alerta de custo de serviço na nuvem.
+alerta de custo
+alerta de orçamento
+alerta de gastos
+limite de gastos atingido
+atingiu o limite de gastos
+passou do limite de gastos
+perto da cota
+budget alert
+billing alert
+cost alert
+
+[conta]
+# Uma ação na conta da pessoa (RN10, D21): senha alterada, novo acesso,
+# conta ou cartão vinculado, domínio vencendo. Palavras de alerta soltas,
+# como golpe ou fraude, não entram: o aviso genérico de golpe mandado como
+# campanha não é protegido. "Novo dispositivo" sozinho pegaria "conheça
+# seu novo dispositivo" de uma loja.
+senha alterada
+senha foi alterada
+senha redefinida
+senha foi redefinida
+alteração de senha
+novo acesso à sua conta
+novo acesso na sua conta
+novo acesso detectado
+novo login na sua conta
+novo login detectado
+novo dispositivo conectado
+acesso de um novo dispositivo
+acesso de um novo navegador
+login de um novo dispositivo
+nova conta vinculada
+conta foi vinculada
+conta bancária vinculada
+novo cartão vinculado
+cartão foi vinculado
+password changed
+password was changed
+password has been changed
+new sign-in
+new login to your account
+new login detected
+new device signed in
+sign-in from a new device
+login from a new device
+seu domínio expira
+seu domínio vence
+domínio vencendo
+domínio vai expirar
+renove seu domínio antes
+your domain expires
+your domain is expiring
+renew your domain before
+
+[código]
+# Códigos de acesso e de verificação (RN11, D22). Ficam em Importante e saem
+# da caixa depois de algumas horas. "Código de confirmação" não entra: é
+# também o código de uma reserva, que precisa ficar. "Seu código é" e
+# "your code is" também não: é como uma loja manda um cupom.
+código de acesso
+código de verificação
+código de login
+código para entrar
+código para acessar
+confirme seu login
+verification code
+sign-in code
+login code
+one-time code
+access code
+verify your device
+
+[não protege]
+# Trechos de promoção que contêm uma expressão das seções acima. O trecho
+# inteiro é tirado do texto antes da comparação, então "Garanta seus
+# ingressos do show" não é protegido, e "Seus ingressos do show seguem
+# anexos" continua.
+sem cobrança de
+sem cobrança da
+sem cobrança do
+garanta seus ingressos
+garanta já seus ingressos
+garanta seu ingresso
+compre seus ingressos
+compre seu ingresso
+parcele sua fatura
+pague sua fatura com
+no payment due
+no payments due
+
+[pedido de dados]
+# Pedido de senha, cartão ou código (camada 1). Só conta junto com outro
+# sinal de golpe. Aqui basta a expressão aparecer em qualquer ponto do
+# assunto ou do texto.
+sua senha
+senha atual
+confirme a senha
+informe a senha
+your password
+número do cartão
+dados do cartão
+cartão de crédito
+código de segurança
+cvv
+card number
+security code
+atualize seus dados
+confirme seus dados
+atualize o cadastro
+atualizar o cadastro
+atualize o cartão
+atualizar o cartão
+verify your account
+update your payment
+informe o código
+envie o código
+send us the code
+faça login
+faça o login
+entre na sua conta
+acesse sua conta
+log in to your account
+sign in to your account
+
+[domínios públicos]
+# Domínios onde qualquer pessoa abre um endereço. Entram nas listas fixas só
+# como endereço, nunca como domínio (vale também para os subdomínios).
+gmail.com
+googlemail.com
+outlook.com
+outlook.com.br
+hotmail.com
+hotmail.com.br
+live.com
+msn.com
+yahoo.com
+yahoo.com.br
+ymail.com
+icloud.com
+me.com
+mac.com
+aol.com
+uol.com.br
+bol.com.br
+terra.com.br
+ig.com.br
+globo.com
+globomail.com
+r7.com
+zipmail.com.br
+proton.me
+protonmail.com
+gmx.com
+gmx.net
+mail.com
+yandex.com
+zoho.com
