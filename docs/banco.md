@@ -26,7 +26,7 @@ O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (
 | `bodies` | O corpo de cada e-mail, à parte, para a lista não carregar corpos. |
 | `delta_state` | O cursor da leitura incremental de cada pasta. |
 | `operations` | A fila de operações: o e-mail, a pasta de origem e a de destino, e o estado (`pending`, `done` ou `discarded`). Quando uma operação é feita, a pasta do Outlook do e-mail passa a ser a de destino, para a próxima operação do mesmo e-mail sair dali. |
-| `first_organization` | A primeira organização de cada conta: desde quando, estado (`running`, `paused` ou `finished`), feitos e total. |
+| `first_organization` | A primeira organização de cada conta: desde quando, estado (`running`, `paused` ou `finished`), feitos e total. Cada página da Caixa de Entrada grava os e-mails, os movimentos e o progresso na mesma transação. |
 | `email_search` | Índice FTS5 por nome e endereço do remetente e por assunto, sem acento. Ele guarda só os termos; gatilhos em `emails` o mantêm igual à tabela. |
 
 ## Gravação do espelho
