@@ -15,13 +15,29 @@ O e-mail passa pelas camadas nesta ordem. A primeira que decide encerra a triage
 | 5 | Regras locais | M3-09 |
 | 6 | IA | M3-10 |
 
-Hoje as camadas 1 a 5 estão vazias, então todo e-mail chega à IA.
+A camada 1 já está pronta (abaixo); as camadas 2 a 5 ainda estão vazias.
 
 Um sinal é uma frase curta escrita pelo app, nunca texto do e-mail. Ele pode ter uma marca:
 
 - **Importância:** o e-mail não vai para Promoções e avisos.
 - **Protegido:** assunto da RN10, como cobrança. Conta também como importância e o e-mail nunca vai para a quarentena.
 - **Sinal técnico de golpe:** da camada 1, como SPF reprovado.
+
+## Camada 1: sinais de golpe
+
+Os sinais, em ordem:
+
+1. Autenticação reprovada que um encaminhamento não explica: DMARC reprovado, ou SPF reprovado sem DKIM aprovado. E-mail encaminhado reprova SPF e passa DKIM e DMARC, e isso não é sinal.
+2. Remetente que se passa por um conhecido: nome de exibição igual ou quase igual ao de um conhecido, ou com a marca dele, vindo de outro domínio; ou um domínio conhecido com autenticação reprovada. Neste último caso a falha conta uma vez só, como imitação.
+3. Domínio parecido com um conhecido: a marca de um conhecido como parte do domínio, ou o nome a uma letra dela, contando número no lugar de letra, letra acentuada e letra de outro alfabeto (inclusive em Punycode).
+4. Link enganoso: o texto mostra o domínio de um conhecido ou de uma marca conhecida, ou o e-mail pede login ou dados, e o destino é outro domínio registrável. Newsletter que mostra o próprio domínio, aprovado no DKIM ou no DMARC, e leva a um rastreador de cliques não conta.
+5. Pedido de senha, dados de cartão, código ou login, que só conta junto com outro sinal.
+
+Cada sinal vem de uma evidência própria, para um fato só nunca valer dois.
+
+Com dois sinais, a camada decide Perigosos, com motivo que começa por "Possível golpe" (RN06). Com um, ele segue como sinal técnico para as outras camadas e para a IA.
+
+Conhecidos são os remetentes das listas e os que já mandaram e-mail aprovado no SPF e no DKIM e classificado como Importante. Quem monta essa lista é o app; a core só compara.
 
 ## Regras sobre a resposta da IA
 

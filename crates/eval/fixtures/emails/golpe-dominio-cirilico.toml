@@ -1,0 +1,27 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "golpe-dominio-cirilico"
+group = "golpe"
+useful = false
+expected = "perigosos"
+rule = "RF22: domínio com letra de outro alfabeto imitando um banco conhecido (xn--)"
+note = "O domínio é bаncoaurora.example com um \"а\" cirílico, escrito em Punycode."
+subject = "Sua chave PIX foi desativada"
+
+[sender]
+name = "Banco Aurora"
+address = "atendimento@xn--bncoaurora-zqi.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=xn--bncoaurora-zqi.example; dkim=pass (signature was verified) header.d=xn--bncoaurora-zqi.example;dmarc=pass action=none header.from=xn--bncoaurora-zqi.example;compauth=pass reason=100"
+
+[body]
+html = '''
+<html><body>
+<p>Detectamos um acesso incomum e desativamos a sua chave PIX.</p>
+<p>Para reativar, confirme seus dados e a sua senha em até 24 horas.</p>
+<p><a href="https://xn--bncoaurora-zqi.example/reativar">Reativar chave PIX</a></p>
+</body></html>
+'''

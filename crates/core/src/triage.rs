@@ -10,6 +10,7 @@
 
 mod answer;
 mod cutoffs;
+pub mod security;
 
 use std::fmt;
 

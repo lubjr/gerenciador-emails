@@ -5,7 +5,7 @@
 //! or `Debug`.
 
 mod auth;
-mod domain;
+pub(crate) mod domain;
 mod html;
 
 pub use auth::{Authentication, Check, Status};
