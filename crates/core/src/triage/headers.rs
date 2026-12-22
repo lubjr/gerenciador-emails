@@ -91,11 +91,20 @@ fn no_reply(facts: &EmailFacts) -> bool {
 }
 
 fn marketing(facts: &EmailFacts) -> bool {
+    !marketing_words(facts).is_empty()
+}
+
+/// The marketing expressions of `patterns.txt` that the subject has, for
+/// the evaluation to show which ones gave the signal. The expressions are
+/// the app's, never the email's.
+pub fn marketing_words(facts: &EmailFacts) -> Vec<&'static str> {
     let subject = words(facts.subject.expose());
     patterns()
         .marketing
         .iter()
-        .any(|phrase| has_phrase(&subject, phrase))
+        .filter(|phrase| has_phrase(&subject, phrase))
+        .map(String::as_str)
+        .collect()
 }
 
 impl Check<EmailFacts> for Headers {

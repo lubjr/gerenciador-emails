@@ -451,6 +451,22 @@ async fn the_older_model_turns_thinking_off() {
     );
 }
 
+#[cfg(feature = "reference-model")]
+#[tokio::test]
+async fn the_reference_model_goes_to_its_own_address() {
+    use crate::config::{GeminiConfig, Region};
+    let config = GeminiConfig::new("triador-teste", Region::Us, Model::Flash25Lite).unwrap();
+    let classifier =
+        GeminiClassifier::reference(&config, ReferenceModel::Flash35, api_key()).unwrap();
+    assert_eq!(
+        classifier.endpoint,
+        "https://aiplatform.us.rep.googleapis.com/v1/projects/triador-teste/locations/us/publishers/google/models/gemini-3.5-flash:generateContent"
+    );
+    assert_eq!(classifier.thinking, Thinking::MinimalLevel);
+    assert!(format!("{classifier:?}").contains("gemini-3.5-flash"));
+    assert_eq!(ReferenceModel::from_id("gemini-3.5-flash-lite"), None);
+}
+
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
 

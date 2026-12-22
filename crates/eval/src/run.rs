@@ -111,11 +111,20 @@ pub async fn classify<C: Classifier>(
     case: &Case,
     retry: Retry,
 ) -> Result<Classification, ClassifyError> {
-    let input = input(case);
+    classify_input(classifier, &input(case), retry).await
+}
+
+/// Classifies one input, trying again after a full quota or an unavailable
+/// provider.
+pub async fn classify_input<C: Classifier>(
+    classifier: &C,
+    input: &Input,
+    retry: Retry,
+) -> Result<Classification, ClassifyError> {
     let mut unavailable_wait = retry.unavailable_wait;
     let mut tries = 1;
     loop {
-        let wait = match classifier.classify(&input).await {
+        let wait = match classifier.classify(input).await {
             Ok(classification) => return Ok(classification),
             Err(error) if tries >= retry.tries => return Err(error),
             Err(ClassifyError::QuotaExceeded { retry_after }) => {

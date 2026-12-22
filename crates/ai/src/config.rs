@@ -177,12 +177,18 @@ impl GeminiConfig {
     /// The `generateContent` address of the model: the location's host and
     /// the same location in the path.
     pub fn endpoint(&self) -> String {
+        self.endpoint_for(self.model.id())
+    }
+
+    /// The `generateContent` address of another model in the same project
+    /// and region.
+    pub(crate) fn endpoint_for(&self, model: &str) -> String {
         format!(
             "https://{}/v1/projects/{}/locations/{}/publishers/google/models/{}:generateContent",
             self.region.host(),
             self.project_id,
             self.region.name(),
-            self.model.id()
+            model
         )
     }
 }

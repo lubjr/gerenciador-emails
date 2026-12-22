@@ -440,3 +440,16 @@ fn the_reasons_are_the_apps_own_words() {
         assert!(!reason.to_lowercase().contains("golpe"));
     }
 }
+
+#[test]
+fn the_expression_that_protected_is_known() {
+    assert_eq!(
+        matching(&facts("Sua fatura fechou", "")),
+        Some((Subject::Money, "sua fatura"))
+    );
+    assert_eq!(
+        matching(&facts("Novidades", "Seu código de acesso é 1234")),
+        Some((Subject::Code, "codigo de acesso"))
+    );
+    assert_eq!(matching(&facts("Ofertas", "")), None);
+}

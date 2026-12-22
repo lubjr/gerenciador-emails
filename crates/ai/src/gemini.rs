@@ -80,11 +80,57 @@ const SAFETY_CATEGORIES: [&str; 4] = [
 /// The finish reasons that mean a safety filter stopped the answer.
 const BLOCKED_REASONS: [&str; 4] = ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"];
 
+/// How a model keeps its thinking at the minimum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Thinking {
+    /// Gemini 3 and later: the lowest thinking level.
+    MinimalLevel,
+    /// Gemini 2.5: no thinking budget.
+    NoBudget,
+}
+
+impl Thinking {
+    const fn of(model: Model) -> Self {
+        match model {
+            Model::Flash35Lite => Self::MinimalLevel,
+            Model::Flash25Lite => Self::NoBudget,
+        }
+    }
+}
+
+/// A model that the evaluation compares with the app's, only as a
+/// reference: it is never one of the app's options (Arq 7.2, M3-11).
+#[cfg(feature = "reference-model")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceModel {
+    /// Gemini 3.5 Flash, the full model of the default's generation.
+    Flash35,
+}
+
+#[cfg(feature = "reference-model")]
+impl ReferenceModel {
+    /// Every reference model.
+    pub const ALL: [Self; 1] = [Self::Flash35];
+
+    /// The model with this ID in Vertex AI.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|model| model.id() == id)
+    }
+
+    /// The model's ID in Vertex AI.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Flash35 => "gemini-3.5-flash",
+        }
+    }
+}
+
 /// Classifies emails with Gemini on Vertex AI.
 pub struct GeminiClassifier {
     http: reqwest::Client,
     endpoint: String,
-    model: Model,
+    model: &'static str,
+    thinking: Thinking,
     safety: SafetyFilters,
     credential: Credential,
 }
@@ -93,6 +139,21 @@ impl GeminiClassifier {
     /// A classifier for the configured project, region and model.
     pub fn new(config: &GeminiConfig, credential: Credential) -> Result<Self, ClassifyError> {
         Self::with_endpoint(config.endpoint(), config.model, credential)
+    }
+
+    /// A classifier for a reference model, with the project and region of
+    /// `config`. Only the evaluation builds one.
+    #[cfg(feature = "reference-model")]
+    pub fn reference(
+        config: &GeminiConfig,
+        model: ReferenceModel,
+        credential: Credential,
+    ) -> Result<Self, ClassifyError> {
+        let mut classifier =
+            Self::with_endpoint(config.endpoint_for(model.id()), config.model, credential)?;
+        classifier.model = model.id();
+        classifier.thinking = Thinking::MinimalLevel;
+        Ok(classifier)
     }
 
     fn with_endpoint(
@@ -107,7 +168,8 @@ impl GeminiClassifier {
         Ok(Self {
             http,
             endpoint,
-            model,
+            model: model.id(),
+            thinking: Thinking::of(model),
             safety: SafetyFilters::Default,
             credential,
         })
@@ -145,7 +207,7 @@ impl std::fmt::Debug for GeminiClassifier {
 
 impl Classifier for GeminiClassifier {
     async fn classify(&self, input: &Input) -> Result<Classification, ClassifyError> {
-        let body = serde_json::to_vec(&request(input, self.model, self.safety))
+        let body = serde_json::to_vec(&request(input, self.thinking, self.safety))
             .map_err(|_| ClassifyError::Unexpected("the request could not be built".into()))?;
         let (name, value) = self.auth_header()?;
         let started = Instant::now();
@@ -197,7 +259,7 @@ impl Classifier for GeminiClassifier {
 
 /// The `generateContent` body. The email goes as JSON data, after the
 /// instructions, so its text can't pose as one.
-fn request(input: &Input, model: Model, safety: SafetyFilters) -> Value {
+fn request(input: &Input, thinking: Thinking, safety: SafetyFilters) -> Value {
     let email = json!({
         "remetente": input.sender().expose(),
         "dominio_do_remetente": input.sender_domain().expose(),
@@ -209,9 +271,9 @@ fn request(input: &Input, model: Model, safety: SafetyFilters) -> Value {
         "inicio_do_texto": input.body().expose(),
         "sinais": input.signals(),
     });
-    let thinking = match model {
-        Model::Flash35Lite => json!({ "thinkingLevel": "MINIMAL" }),
-        Model::Flash25Lite => json!({ "thinkingBudget": 0 }),
+    let thinking = match thinking {
+        Thinking::MinimalLevel => json!({ "thinkingLevel": "MINIMAL" }),
+        Thinking::NoBudget => json!({ "thinkingBudget": 0 }),
     };
     let mut body = json!({
         "systemInstruction": { "parts": [{ "text": INSTRUCTIONS }] },

@@ -1,6 +1,14 @@
 # Como rodar a avaliação da IA
 
-O workflow "Avaliação da IA" classifica a base anonimizada de `crates/eval/fixtures` com o Gemini pelo Vertex AI e mostra os números no resumo do job. O log tem só contagens, métricas e os IDs dos casos, nunca remetente, assunto ou motivo.
+O workflow "Avaliação da IA" roda o motor inteiro (camadas 1 a 6) sobre a base anonimizada de `crates/eval/fixtures`, com o Gemini pelo Vertex AI, e mostra os números no resumo do job (M3-11). O log tem só contagens, métricas, os IDs dos casos e as expressões do `patterns.txt`, nunca remetente, assunto ou motivo.
+
+Em todo PR, o job "Triage eval" do CI roda o mesmo motor com a IA falsa, que responde sempre Vale uma olhada, e reprova se:
+
+- um caso de pagamento, segurança da conta ou código (RN10, RN11) não chegar a Importante;
+- um e-mail útil (fora dos casos em dúvida) for para a quarentena;
+- um golpe com dois sinais técnicos não chegar a Perigosos, ou um golpe com algum sinal técnico cair em Importante ou em Promoções e avisos.
+
+Para rodar na sua máquina: `cargo run -p triador-eval -- --ia-falsa`.
 
 ## A base
 
@@ -28,9 +36,19 @@ Para um e-mail completo, a IA recebe o mesmo que no app (M3-10): o nome e o ende
 
 ## Rodar
 
+O workflow roda sozinho a cada push na `main` que mude `crates/core`, `crates/ai` ou `crates/eval` (a base está lá), na região `us`. Para rodar à mão:
+
 1. No GitHub, abra Actions, escolha "Avaliação da IA" e clique em "Run workflow" na `main`.
-2. Escolha o modelo e a região, e confirme.
-3. Os números saem no resumo do job: duas passadas, com o filtro de segurança padrão e com o filtro só para risco alto. O resumo diz a região usada.
+2. Escolha a região e confirme.
+3. Os números saem no resumo do job, um relatório por passada:
+   - `gemini-3.5-flash-lite`, o padrão do app;
+   - `gemini-2.5-flash-lite`, a outra opção do app;
+   - `gemini-3.5-flash`, só como referência: não é opção do app (Arq 7.2). Se a região não tiver esse modelo, o passo falha sem reprovar o job;
+   - `gemini-3.5-flash-lite` com o filtro de segurança só para risco alto, para comparar os bloqueios.
+
+Cada relatório traz as três metas da Arq 9.1 com e sem os casos em dúvida, a trava do CI, a camada que decidiu cada caso, quantos chegaram à IA, os inúteis protegidos por engano pela camada 3 (com a expressão do `patterns.txt`), os casos cujo sinal de marketing veio só de "off" ou "%", os bloqueios do filtro de segurança, o tempo médio por chamada e o custo por mês no cenário da Arq 7.1 (100 e-mails por dia), com a parte que chega à IA medida na base e com os 30% da arquitetura.
+
+Preço do `gemini-3.5-flash`, só para a referência: US$ 1,50 por milhão de entrada e US$ 9,00 por milhão de saída (anúncio do Google, maio de 2026).
 
 ## Qual região escolher
 
