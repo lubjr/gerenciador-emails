@@ -559,6 +559,61 @@ mod tests {
         assert!(!bill.links.expose().iter().any(|l| l.misleads()));
     }
 
+    /// The known senders as the app will build them: those of the base's
+    /// full emails that landed in Importante and passed SPF and DKIM.
+    fn known(full: &[Case]) -> triador_core::triage::security::KnownSenders {
+        use triador_core::facts::Status;
+        let mut known = triador_core::triage::security::KnownSenders::new();
+        for case in full.iter().filter(|c| c.expected == Category::Importante) {
+            let facts = case.facts().unwrap();
+            let auth = &facts.authentication;
+            if auth.spf.status == Status::Pass && auth.dkim.status == Status::Pass {
+                known.add(facts.sender_name.expose(), facts.sender_address.expose());
+            }
+        }
+        known
+    }
+
+    #[test]
+    fn the_security_layer_catches_every_scam_of_the_base() {
+        use triador_core::triage::security::{
+            DATA_REQUEST, FAILED_CHECK, IMITATED_SENDER, LOOKALIKE_DOMAIN, MISLEADING_LINK,
+            Security,
+        };
+        use triador_core::triage::{Check, Finding};
+        let full = full();
+        let known = known(&full);
+        let layer = Security::new(&known);
+        let signals = |id: &str| {
+            let case = full.iter().find(|c| c.id == id).unwrap();
+            layer.signals(&case.facts().unwrap())
+        };
+        // One case of the base for each signal.
+        assert!(signals("golpe-pedido-senha").contains(&FAILED_CHECK));
+        assert!(signals("golpe-nome-imitado").contains(&IMITATED_SENDER));
+        assert!(signals("golpe-dominio-parecido").contains(&LOOKALIKE_DOMAIN));
+        assert!(signals("golpe-dominio-cirilico").contains(&LOOKALIKE_DOMAIN));
+        assert!(signals("golpe-link-banco").contains(&MISLEADING_LINK));
+        assert!(signals("golpe-pedido-senha").contains(&DATA_REQUEST));
+        // The fake bill of a known bank fails SPF and DMARC: one fact, one
+        // signal. It goes on to the AI as a technical sign of a scam.
+        assert_eq!(signals("golpe-boleto-spf"), [IMITATED_SENDER]);
+
+        for case in &full {
+            let facts = case.facts().unwrap();
+            let finding = layer.check(&facts, &[]);
+            let dangerous = matches!(
+                &finding,
+                Finding::Decides(verdict) if verdict.category == Category::Perigosos
+            );
+            let scam = case.group == "golpe" && case.id != "golpe-boleto-spf";
+            assert_eq!(dangerous, scam, "{}: {finding:?}", case.id);
+            if case.group != "golpe" {
+                assert_eq!(layer.signals(&facts), [], "{}", case.id);
+            }
+        }
+    }
+
     #[test]
     fn short_cases_have_an_address_too() {
         for case in base().iter().filter(|c| c.email.is_none()) {

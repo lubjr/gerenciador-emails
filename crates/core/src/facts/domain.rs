@@ -116,25 +116,92 @@ pub fn shown_in(text: &str) -> Option<String> {
     })
 }
 
-/// Punycode of one label (RFC 3492), without the `xn--` prefix.
-fn punycode(label: &str) -> Option<String> {
-    const BASE: u32 = 36;
-    const T_MIN: u32 = 1;
-    const T_MAX: u32 = 26;
-    const SKEW: u32 = 38;
-    const DAMP: u32 = 700;
+const BASE: u32 = 36;
+const T_MIN: u32 = 1;
+const T_MAX: u32 = 26;
+const SKEW: u32 = 38;
+const DAMP: u32 = 700;
 
-    fn adapt(delta: u32, points: u32, first: bool) -> u32 {
-        let mut delta = if first { delta / DAMP } else { delta / 2 };
-        delta += delta / points;
-        let mut k = 0;
-        while delta > ((BASE - T_MIN) * T_MAX) / 2 {
-            delta /= BASE - T_MIN;
+fn adapt(delta: u32, points: u32, first: bool) -> u32 {
+    let mut delta = if first { delta / DAMP } else { delta / 2 };
+    delta += delta / points;
+    let mut k = 0;
+    while delta > ((BASE - T_MIN) * T_MAX) / 2 {
+        delta /= BASE - T_MIN;
+        k += BASE;
+    }
+    k + (BASE - T_MIN + 1) * delta / (delta + SKEW)
+}
+
+const fn threshold(k: u32, bias: u32) -> u32 {
+    if k <= bias {
+        T_MIN
+    } else if k >= bias + T_MAX {
+        T_MAX
+    } else {
+        k - bias
+    }
+}
+
+/// The domain with every `xn--` label written back in Unicode, so a label
+/// in another alphabet can be compared with a known one. A label that is
+/// not valid Punycode is kept as it is.
+pub fn unicode(domain: &str) -> String {
+    domain
+        .split('.')
+        .map(|label| {
+            label
+                .strip_prefix("xn--")
+                .and_then(decode)
+                .unwrap_or_else(|| label.to_owned())
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// One Punycode label without the `xn--` prefix, decoded (RFC 3492).
+fn decode(label: &str) -> Option<String> {
+    let (basic, extended) = match label.rfind('-') {
+        Some(at) => (&label[..at], &label[at + 1..]),
+        None => ("", label),
+    };
+    if !basic.is_ascii() {
+        return None;
+    }
+    let mut output: Vec<char> = basic.chars().collect();
+    let (mut n, mut i, mut bias) = (128_u32, 0_u32, 72_u32);
+    let mut digits = extended.bytes().peekable();
+    while digits.peek().is_some() {
+        let start = i;
+        let mut weight = 1_u32;
+        let mut k = BASE;
+        loop {
+            let digit = match digits.next()? {
+                byte @ b'a'..=b'z' => u32::from(byte - b'a'),
+                byte @ b'A'..=b'Z' => u32::from(byte - b'A'),
+                byte @ b'0'..=b'9' => u32::from(byte - b'0') + 26,
+                _ => return None,
+            };
+            i = i.checked_add(digit.checked_mul(weight)?)?;
+            let t = threshold(k, bias);
+            if digit < t {
+                break;
+            }
+            weight = weight.checked_mul(BASE - t)?;
             k += BASE;
         }
-        k + (BASE - T_MIN + 1) * delta / (delta + SKEW)
+        let length = u32::try_from(output.len()).ok()? + 1;
+        bias = adapt(i - start, length, start == 0);
+        n = n.checked_add(i / length)?;
+        i %= length;
+        output.insert(usize::try_from(i).ok()?, char::from_u32(n)?);
+        i += 1;
     }
+    Some(output.into_iter().collect())
+}
 
+/// Punycode of one label (RFC 3492), without the `xn--` prefix.
+fn punycode(label: &str) -> Option<String> {
     fn digit(value: u32) -> char {
         let byte = if value < 26 {
             b'a' + value as u8
@@ -143,7 +210,6 @@ fn punycode(label: &str) -> Option<String> {
         };
         char::from(byte)
     }
-
     let input: Vec<u32> = label.chars().map(u32::from).collect();
     let mut output: String = label.chars().filter(char::is_ascii).collect();
     let basic = u32::try_from(output.len()).ok()?;
@@ -164,13 +230,7 @@ fn punycode(label: &str) -> Option<String> {
                 let mut q = delta;
                 let mut k = BASE;
                 loop {
-                    let t = if k <= bias {
-                        T_MIN
-                    } else if k >= bias + T_MAX {
-                        T_MAX
-                    } else {
-                        k - bias
-                    };
+                    let t = threshold(k, bias);
                     if q < t {
                         break;
                     }
