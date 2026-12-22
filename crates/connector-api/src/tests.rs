@@ -149,6 +149,23 @@ impl MailConnector for InMemoryConnector {
         Ok(results)
     }
 
+    async fn locate_messages(
+        &self,
+        messages: &[MessageId],
+    ) -> ConnectorResult<Vec<ConnectorResult<FolderId>>> {
+        let mailbox = self.mailbox.lock().unwrap();
+        Ok(messages
+            .iter()
+            .map(|id| {
+                mailbox
+                    .messages
+                    .get(id)
+                    .cloned()
+                    .ok_or(ConnectorError::NotFound)
+            })
+            .collect())
+    }
+
     #[cfg(feature = "permanent-delete")]
     async fn delete_permanently(&self, message: &MessageId) -> ConnectorResult<()> {
         let mut mailbox = self.mailbox.lock().unwrap();

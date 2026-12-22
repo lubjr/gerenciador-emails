@@ -112,12 +112,23 @@ pub trait MailConnector {
     /// when the provider could not be reached at all.
     ///
     /// Repeatable with no side effect: moving a message to the folder it is
-    /// already in leaves it there. The caller checks where each message is
-    /// before it asks, as the operation queue does with the delta.
+    /// already in leaves it there. It does not check where each message
+    /// is: the caller asks [`MailConnector::locate_messages`] first, so a
+    /// message the person moved meanwhile is left where they put it.
     fn move_messages(
         &self,
         moves: &[(MessageId, FolderId)],
     ) -> impl Future<Output = ConnectorResult<Vec<ConnectorResult<MoveOutcome>>>> + Send;
+
+    /// The folder each message of `messages` is in now, in as few calls as
+    /// the provider allows, one result per message in the same order. A
+    /// message that is gone gives [`ConnectorError::NotFound`] in its own
+    /// place; the call fails as a whole only when the provider could not
+    /// be reached at all. Nothing but the folder is read.
+    fn locate_messages(
+        &self,
+        messages: &[MessageId],
+    ) -> impl Future<Output = ConnectorResult<Vec<ConnectorResult<FolderId>>>> + Send;
 
     /// Deletes `message` for good, without passing through Deleted Items.
     ///
