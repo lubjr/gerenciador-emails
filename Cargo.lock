@@ -4402,11 +4402,19 @@ dependencies = [
 name = "triador-sync"
 version = "0.1.0"
 dependencies = [
+ "dirs",
+ "keyring-core",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "triador-connector-api",
+ "triador-connector-outlook",
  "triador-core",
  "triador-store",
+ "url",
+ "windows-native-keyring-store",
+ "wiremock",
 ]
 
 [[package]]

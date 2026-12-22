@@ -119,3 +119,34 @@ fn the_app_database_opens_at_the_latest_schema() {
         .unwrap();
     assert_eq!(version, crate::SCHEMA_VERSION);
 }
+
+#[test]
+fn deleting_the_database_removes_its_files_and_its_key() {
+    let store = store();
+    let vault = KeyVault::new(&store).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let connection = open_with_vault(&path, &vault).unwrap();
+    connection
+        .execute_batch("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('x');")
+        .unwrap();
+    drop(connection);
+    assert!(path.exists());
+
+    delete_database(&path, &vault).unwrap();
+
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert_eq!(saved_secret(&store), None);
+    // A second run finds nothing to delete and still works.
+    delete_database(&path, &vault).unwrap();
+    // The next start makes a new, empty database.
+    let connection = open_with_vault(&path, &vault).unwrap();
+    let tables: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'notes'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0);
+}

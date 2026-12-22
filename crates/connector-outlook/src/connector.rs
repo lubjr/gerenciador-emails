@@ -493,9 +493,13 @@ impl<T: TokenSource> MailConnector for OutlookConnector<T> {
         OutlookConnector::move_message(self, message, folder).await
     }
 
-    #[cfg(feature = "permanent-delete")]
-    async fn delete_permanently(&self, message: &MessageId) -> ConnectorResult<()> {
-        OutlookConnector::delete_permanently(self, message).await
+    // The port asks for this method whenever its own feature is on, even in
+    // a build where this crate's is off, such as a test of another crate.
+    // Then the method is the one that never deletes.
+    triador_connector_api::with_permanent_delete! {
+        async fn delete_permanently(&self, message: &MessageId) -> ConnectorResult<()> {
+            OutlookConnector::delete_permanently(self, message).await
+        }
     }
 }
 

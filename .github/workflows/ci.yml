@@ -185,3 +185,12 @@ jobs:
           name: prova
           path: target/release/examples/prova.exe
           if-no-files-found: error
+      # A prova do espelho (M2-12) usa o banco e o login do app e nunca tem a
+      # exclusão definitiva: é gerada sem a feature, num comando à parte.
+      - name: Build mirror proof tool
+        run: cargo build --release -p triador-sync --example prova-espelho
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prova-espelho
+          path: target/release/examples/prova-espelho.exe
+          if-no-files-found: error

@@ -20,6 +20,23 @@ triador-connector-api = { path = "../connector-api" }
 triador-store = { path = "../store" }
 
 [dev-dependencies]
+dirs = "7.0.0"
+keyring-core = "1.1.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "rt-multi-thread", "test-util"] }
+triador-connector-outlook = { path = "../connector-outlook" }
 triador-core = { path = "../core" }
+url = "2.5.9"
+wiremock = "0.6.5"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-native-keyring-store = "1.1.0"
+
+# The owner's mirror proof (M2-12), built by CI as prova-espelho.exe. It is
+# never built with permanent-delete: with that feature it only stops.
+[[example]]
+name = "prova-espelho"
+path = "examples/prova-espelho/main.rs"
+test = true

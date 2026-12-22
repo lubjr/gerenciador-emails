@@ -490,6 +490,55 @@ fn counts_list_every_folder_even_when_empty() {
 }
 
 #[test]
+fn the_provider_count_goes_by_date_and_by_the_folder_the_delta_saw() {
+    let mut mailbox = mailbox();
+    let inbox = page(
+        FolderRole::Inbox,
+        vec![
+            email("antigo", FolderRole::Inbox, 0),
+            email("novo", FolderRole::Inbox, 60),
+            email("na-fila", FolderRole::Inbox, 90),
+        ],
+        vec![
+            present("antigo", FolderRole::Inbox),
+            present("novo", FolderRole::Inbox),
+            present("na-fila", FolderRole::Inbox),
+        ],
+        "c-inbox",
+    );
+    apply_page(&mut mailbox.connection, mailbox.account, &inbox).unwrap();
+    let look = page(
+        FolderRole::Look,
+        vec![email("olhar", FolderRole::Look, 60)],
+        vec![present("olhar", FolderRole::Look)],
+        "c-look",
+    );
+    apply_page(&mut mailbox.connection, mailbox.account, &look).unwrap();
+    // A move the queue has not done yet changes only the folder shown.
+    let start = OffsetDateTime::parse("2026-12-01T12:00:00Z", &Rfc3339).unwrap();
+    crate::queue::enqueue_move(
+        &mut mailbox.connection,
+        mailbox.account,
+        &MessageId::new("na-fila"),
+        FolderRole::Promotions,
+        start,
+    )
+    .unwrap();
+
+    let since = start + Duration::minutes(30);
+    let counts =
+        count_by_provider_folder_since(&mailbox.connection, mailbox.account, since).unwrap();
+
+    assert_eq!(counts.len(), FolderRole::ALL.len());
+    let of = |role| counts.iter().find(|(r, _)| *r == role).unwrap().1;
+    assert_eq!(of(FolderRole::Inbox), 2);
+    assert_eq!(of(FolderRole::Look), 1);
+    assert_eq!(of(FolderRole::Promotions), 0);
+    // The app already shows the queued email in its new folder.
+    assert_eq!(count(&mailbox, FolderRole::Promotions), 1);
+}
+
+#[test]
 fn listed_emails_and_errors_never_show_the_email_text() {
     let mut mailbox = mailbox();
     let one = page(
