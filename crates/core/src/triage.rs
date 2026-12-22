@@ -42,6 +42,10 @@ pub enum Layer {
     LocalRules,
     /// Layer 6: the AI.
     Ai,
+    /// Not a layer that looks at the email: the monthly cost cap (M3-16),
+    /// which sends to Vale uma olhada an email that would need the AI,
+    /// without calling it. Its rules are M3-16's.
+    CostCap,
 }
 
 impl Layer {
@@ -63,7 +67,16 @@ impl Layer {
             Self::Headers => "cabecalho",
             Self::LocalRules => "regras-locais",
             Self::Ai => "ia",
+            Self::CostCap => "teto",
         }
+    }
+
+    /// The layer of a code, as [`code`](Self::code) writes it.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::BEFORE_AI
+            .into_iter()
+            .chain([Self::Ai, Self::CostCap])
+            .find(|layer| layer.code() == code)
     }
 }
 
@@ -205,8 +218,8 @@ pub enum Finding {
 
 /// One layer of the triage, over the email as `E` describes it.
 pub trait Check<E: ?Sized> {
-    /// Which layer it is. A check of [`Layer::Ai`] is never run: the AI is
-    /// the caller's.
+    /// Which layer it is. A check of [`Layer::Ai`] or [`Layer::CostCap`] is
+    /// never run: both are the caller's.
     fn layer(&self) -> Layer;
 
     /// Looks at the email, with the signals the earlier layers gave.

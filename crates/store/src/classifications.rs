@@ -1,0 +1,408 @@
+//! The classifications and where each email's triage stands (M3-12, Arq
+//! 6, 8).
+//!
+//! An email that arrives in the inbox waits for the triage. Its
+//! classification goes in with the move it calls for, in one transaction,
+//! and with the page that brought the email when the triage ran on it
+//! before the page was saved: a crash never leaves a classification
+//! without its move, nor a move without its classification (M2-09). A
+//! classification that is kept is never redone here; reclassifying is
+//! M4's.
+//!
+//! The reason may quote the email, so it is read back as [`Sensitive`] and
+//! nothing here logs.
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use triador_connector_api::MessageId;
+use triador_core::category::{Category, EmailKind};
+use triador_core::sensitive::Sensitive;
+use triador_core::triage::{Decision, Layer};
+
+use crate::cipher::StoreError;
+use crate::mirror::{AccountId, FolderRole, Page, PageSummary, apply_page_in, date_text};
+use crate::queue::enqueue_move_in;
+
+/// The model and the tokens of the AI call that decided (RF31).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiUsage {
+    /// The model that answered.
+    pub model: String,
+    /// Tokens sent.
+    pub input: u64,
+    /// Tokens of the answer.
+    pub output: u64,
+    /// Tokens the model spent thinking.
+    pub thinking: u64,
+}
+
+/// The triage's decision about one email, ready to keep.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Classified {
+    /// The email at the provider.
+    pub email: MessageId,
+    /// What the triage decided. Its `Debug` keeps the reason out.
+    pub decision: Decision,
+    /// The call, when the AI decided. Required then, and only then.
+    pub ai: Option<AiUsage>,
+}
+
+/// Where an email's triage stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriageState {
+    /// Waiting to be classified.
+    Pending,
+    /// Classified.
+    Done,
+    /// Waiting, but a configuration error keeps the AI from answering, so
+    /// it is not tried again until the configuration changes.
+    Stopped,
+}
+
+impl TriageState {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Done => "done",
+            Self::Stopped => "stopped",
+        }
+    }
+
+    fn from_code(code: &str) -> Option<Self> {
+        [Self::Pending, Self::Done, Self::Stopped]
+            .into_iter()
+            .find(|state| state.code() == code)
+    }
+}
+
+/// An email waiting for the triage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingEmail {
+    /// The email at the provider.
+    pub id: MessageId,
+    /// When it arrived.
+    pub received_at: OffsetDateTime,
+}
+
+/// A classification as the database keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredClassification {
+    /// The category.
+    pub category: Category,
+    /// The layer that decided.
+    pub layer: Layer,
+    /// How sure the AI was, when the AI decided.
+    pub confidence: Option<f64>,
+    /// The reason shown to the person, as plain text (RF11).
+    pub reason: Sensitive<String>,
+    /// The kind of email.
+    pub kind: EmailKind,
+    /// An access or verification code (RN11).
+    pub code: bool,
+    /// The call, when the AI decided.
+    pub ai: Option<AiUsage>,
+    /// When it was kept.
+    pub classified_at: OffsetDateTime,
+}
+
+/// What keeping some classifications did, in counts only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Recorded {
+    /// Classifications kept.
+    pub kept: u32,
+    /// Emails that already had one. They are left as they were.
+    pub already: u32,
+    /// Moves queued.
+    pub moves: u32,
+}
+
+/// The folder a category sends an email to from the inbox. Importante
+/// stays in the inbox.
+pub const fn destination(category: Category) -> Option<FolderRole> {
+    match category {
+        Category::Importante => None,
+        Category::ValeUmaOlhada => Some(FolderRole::Look),
+        Category::PromocoesEAvisos => Some(FolderRole::Promotions),
+        Category::Perigosos => Some(FolderRole::Dangerous),
+    }
+}
+
+/// Writes one page of a followed folder with its cursor, the
+/// classifications of its emails and the moves they call for, in a single
+/// transaction. An email of the page left out of `classified` stays
+/// pending.
+pub fn save_page(
+    connection: &mut Connection,
+    account: AccountId,
+    page: &Page,
+    classified: &[Classified],
+    now: OffsetDateTime,
+) -> Result<(PageSummary, Recorded), StoreError> {
+    let transaction = connection.transaction()?;
+    let summary = apply_page_in(&transaction, account, page)?;
+    let recorded = record_in(&transaction, account, classified, now)?;
+    transaction.commit()?;
+    Ok((summary, recorded))
+}
+
+/// Keeps the classifications of emails already in the database, such as
+/// pending ones, with the moves they call for, in a single transaction.
+pub fn save(
+    connection: &mut Connection,
+    account: AccountId,
+    classified: &[Classified],
+    now: OffsetDateTime,
+) -> Result<Recorded, StoreError> {
+    let transaction = connection.transaction()?;
+    let recorded = record_in(&transaction, account, classified, now)?;
+    transaction.commit()?;
+    Ok(recorded)
+}
+
+/// [`save`] inside a transaction the caller commits.
+///
+/// Each classification is kept and its email's triage is done. The move
+/// goes in the queue only while the app still shows the email in the
+/// inbox: one the person moved meanwhile stays where they put it. An email
+/// that already has a classification keeps it, and gets no move.
+pub(crate) fn record_in(
+    transaction: &Transaction<'_>,
+    account: AccountId,
+    classified: &[Classified],
+    now: OffsetDateTime,
+) -> Result<Recorded, StoreError> {
+    let classified_at = date_text(now)?;
+    let mut recorded = Recorded::default();
+    for item in classified {
+        let row = check(item)?;
+        let (email, in_inbox): (i64, bool) = transaction
+            .query_row(
+                "SELECT e.id, e.outside_tracked = 0 AND f.role = 'inbox'
+                 FROM emails e JOIN folders f ON f.id = e.shown_folder_id
+                 WHERE e.account_id = ?1 AND e.provider_id = ?2",
+                params![account.0, item.email.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownEmail)?;
+        let kept = transaction.execute(
+            "INSERT INTO classifications (email_id, category, layer, confidence, reason, kind,
+                 code, model, input_tokens, output_tokens, thinking_tokens, classified_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (email_id) DO NOTHING",
+            params![
+                email,
+                row.category,
+                row.layer,
+                row.confidence,
+                row.reason,
+                row.kind,
+                row.code,
+                row.model,
+                row.input,
+                row.output,
+                row.thinking,
+                classified_at,
+            ],
+        )?;
+        if kept == 0 {
+            recorded.already += 1;
+            continue;
+        }
+        recorded.kept += 1;
+        transaction.execute("UPDATE emails SET triage = 'done' WHERE id = ?1", [email])?;
+        if let Some(role) = destination(item.decision.category)
+            && in_inbox
+            && enqueue_move_in(transaction, account, &item.email, role, now)?.is_some()
+        {
+            recorded.moves += 1;
+        }
+    }
+    Ok(recorded)
+}
+
+/// A classification's columns, checked.
+struct Row<'a> {
+    category: &'static str,
+    layer: &'static str,
+    confidence: Option<f64>,
+    reason: &'a str,
+    kind: &'static str,
+    code: bool,
+    model: Option<&'a str>,
+    input: Option<i64>,
+    output: Option<i64>,
+    thinking: Option<i64>,
+}
+
+/// Refuses a classification the table would not take: the AI's call
+/// without the AI, or the AI without its call, a confidence outside 0 to 1
+/// or not from the AI, and the cost cap anywhere but Vale uma olhada.
+fn check(item: &Classified) -> Result<Row<'_>, StoreError> {
+    let decision = &item.decision;
+    let by_ai = decision.layer == Layer::Ai;
+    if by_ai != item.ai.is_some()
+        || (decision.layer == Layer::CostCap && decision.category != Category::ValeUmaOlhada)
+    {
+        return Err(StoreError::BadClassification);
+    }
+    if let Some(confidence) = decision.confidence
+        && (!by_ai || !(0.0..=1.0).contains(&confidence))
+    {
+        return Err(StoreError::BadClassification);
+    }
+    let tokens = |count: u64| i64::try_from(count).map_err(|_| StoreError::BadClassification);
+    let ai = item.ai.as_ref();
+    Ok(Row {
+        category: decision.category.code(),
+        layer: decision.layer.code(),
+        confidence: decision.confidence,
+        reason: &decision.reason,
+        kind: decision.kind.code(),
+        code: decision.code,
+        model: ai.map(|ai| ai.model.as_str()),
+        input: ai.map(|ai| tokens(ai.input)).transpose()?,
+        output: ai.map(|ai| tokens(ai.output)).transpose()?,
+        thinking: ai.map(|ai| tokens(ai.thinking)).transpose()?,
+    })
+}
+
+/// Up to `limit` emails of `account` waiting for the triage, oldest first,
+/// that the app still shows in the inbox.
+pub fn pending(
+    connection: &Connection,
+    account: AccountId,
+    limit: u32,
+) -> Result<Vec<PendingEmail>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT e.provider_id, e.received_at FROM emails e
+         JOIN folders f ON f.id = e.shown_folder_id
+         WHERE e.account_id = ?1 AND e.triage = 'pending'
+           AND e.outside_tracked = 0 AND f.role = 'inbox'
+         ORDER BY e.received_at, e.id
+         LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![account.0, limit], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    rows.map(|row| {
+        let (id, received_at) = row?;
+        Ok(PendingEmail {
+            id: MessageId::new(id),
+            received_at: OffsetDateTime::parse(&received_at, &Rfc3339)
+                .map_err(|_| StoreError::BadDate)?,
+        })
+    })
+    .collect()
+}
+
+/// Stops the triage of every pending email of `account` after a
+/// configuration error, such as a model the region does not have. Answers
+/// how many stopped.
+pub fn stop_pending(connection: &Connection, account: AccountId) -> Result<u64, StoreError> {
+    let changed = connection.execute(
+        "UPDATE emails SET triage = 'stopped' WHERE account_id = ?1 AND triage = 'pending'",
+        [account.0],
+    )?;
+    Ok(u64::try_from(changed).unwrap_or(0))
+}
+
+/// Puts the stopped emails of `account` back in the triage, once the
+/// configuration changed. Answers how many.
+pub fn resume_stopped(connection: &Connection, account: AccountId) -> Result<u64, StoreError> {
+    let changed = connection.execute(
+        "UPDATE emails SET triage = 'pending' WHERE account_id = ?1 AND triage = 'stopped'",
+        [account.0],
+    )?;
+    Ok(u64::try_from(changed).unwrap_or(0))
+}
+
+/// Where the triage of `id` stands. `None` when the database does not have
+/// the email, or the triage does not look at it.
+pub fn state_of(
+    connection: &Connection,
+    account: AccountId,
+    id: &MessageId,
+) -> Result<Option<TriageState>, StoreError> {
+    let code: Option<Option<String>> = connection
+        .query_row(
+            "SELECT triage FROM emails WHERE account_id = ?1 AND provider_id = ?2",
+            params![account.0, id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    code.flatten()
+        .map(|code| TriageState::from_code(&code).ok_or(StoreError::BadClassification))
+        .transpose()
+}
+
+/// The classification of `id`, if it has one.
+pub fn classification_of(
+    connection: &Connection,
+    account: AccountId,
+    id: &MessageId,
+) -> Result<Option<StoredClassification>, StoreError> {
+    connection
+        .query_row(
+            "SELECT c.category, c.layer, c.confidence, c.reason, c.kind, c.code, c.model,
+                    c.input_tokens, c.output_tokens, c.thinking_tokens, c.classified_at
+             FROM classifications c JOIN emails e ON e.id = c.email_id
+             WHERE e.account_id = ?1 AND e.provider_id = ?2",
+            params![account.0, id.as_str()],
+            |row| {
+                Ok((
+                    (
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<f64>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, bool>(5)?,
+                    ),
+                    (
+                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, Option<i64>>(7)?,
+                        row.get::<_, Option<i64>>(8)?,
+                        row.get::<_, Option<i64>>(9)?,
+                        row.get::<_, String>(10)?,
+                    ),
+                ))
+            },
+        )
+        .optional()?
+        .map(|(decision, call)| {
+            let (category, layer, confidence, reason, kind, code) = decision;
+            let (model, input, output, thinking, classified_at) = call;
+            let count = |value: Option<i64>| {
+                value
+                    .and_then(|value| u64::try_from(value).ok())
+                    .ok_or(StoreError::BadClassification)
+            };
+            let ai = model
+                .map(|model| {
+                    Ok::<_, StoreError>(AiUsage {
+                        model,
+                        input: count(input)?,
+                        output: count(output)?,
+                        thinking: count(thinking)?,
+                    })
+                })
+                .transpose()?;
+            Ok(StoredClassification {
+                category: Category::from_code(&category).ok_or(StoreError::BadClassification)?,
+                layer: Layer::from_code(&layer).ok_or(StoreError::BadClassification)?,
+                confidence,
+                reason: Sensitive::new(reason),
+                kind: EmailKind::from_code(&kind).ok_or(StoreError::BadClassification)?,
+                code,
+                ai,
+                classified_at: OffsetDateTime::parse(&classified_at, &Rfc3339)
+                    .map_err(|_| StoreError::BadDate)?,
+            })
+        })
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests;

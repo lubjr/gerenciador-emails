@@ -95,6 +95,9 @@ pub enum StoreError {
     /// A local rule whose sender is not an address or whose subject has no
     /// pattern, or a stored rule the app cannot read.
     BadLocalRule,
+    /// A classification the database would not keep, such as the AI's
+    /// without its model, or a stored one the app cannot read.
+    BadClassification,
     /// Any other SQLite failure.
     Sqlite(rusqlite::Error),
 }
@@ -125,6 +128,7 @@ impl fmt::Display for StoreError {
             Self::BadLocalRule => {
                 f.write_str("a local rule needs a sender address and a subject pattern")
             }
+            Self::BadClassification => f.write_str("a classification could not be kept or read"),
             Self::Sqlite(error) => write!(f, "database error: {error}"),
         }
     }
@@ -149,7 +153,8 @@ impl std::error::Error for StoreError {
             | Self::UnknownEmail
             | Self::BadListValue
             | Self::PublicDomainOnList
-            | Self::BadLocalRule => None,
+            | Self::BadLocalRule
+            | Self::BadClassification => None,
             Self::Random(_) => None,
         }
     }

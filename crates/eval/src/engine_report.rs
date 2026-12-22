@@ -480,6 +480,7 @@ fn layer_name(layer: Layer) -> &'static str {
         Layer::Headers => "4, cabeçalho",
         Layer::LocalRules => "5, regras locais",
         Layer::Ai => "6, IA",
+        Layer::CostCap => "teto de custo",
     }
 }
 

@@ -108,6 +108,11 @@ impl EmailKind {
             Self::Outro => "outro",
         }
     }
+
+    /// The kind of a code, as [`code`](Self::code) writes it.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.code() == code)
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +147,14 @@ mod tests {
             assert_eq!(Category::from_code(category.code()), Some(category));
         }
         assert_eq!(Category::from_code("urgente"), None);
+    }
+
+    #[test]
+    fn a_kind_reads_back_from_its_code() {
+        for kind in EmailKind::ALL {
+            assert_eq!(EmailKind::from_code(kind.code()), Some(kind));
+        }
+        assert_eq!(EmailKind::from_code("boleto"), None);
     }
 
     #[test]

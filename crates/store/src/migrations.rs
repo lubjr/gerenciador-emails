@@ -18,6 +18,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_precedence.sql"),
     include_str!("../migrations/0004_sender_lists.sql"),
     include_str!("../migrations/0005_local_rules.sql"),
+    include_str!("../migrations/0006_classifications.sql"),
 ];
 
 /// The schema version this build expects.
