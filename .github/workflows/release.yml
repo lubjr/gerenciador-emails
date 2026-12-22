@@ -54,6 +54,11 @@ jobs:
       # Sem cache de compilação: o instalador de uma versão sai de um build limpo.
       - name: Build installer
         shell: bash
+        # O app usa o SQLCipher, que compila o OpenSSL. O perl do Git Bash
+        # não tem os módulos que o Configure do OpenSSL pede; o Strawberry
+        # Perl do runner tem, e é o que os outros jobs do Windows usam.
+        env:
+          OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
         run: ./ui/node_modules/.bin/tauri build
       - name: Create draft release
         shell: bash
