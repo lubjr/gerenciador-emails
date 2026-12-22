@@ -4126,7 +4126,7 @@ dependencies = [
 
 [[package]]
 name = "triador-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "keyring-core",
  "reqwest",
@@ -4142,7 +4142,7 @@ dependencies = [
 
 [[package]]
 name = "triador-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4164,7 +4164,7 @@ dependencies = [
 
 [[package]]
 name = "triador-connector-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "time",
  "triador-core",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "triador-connector-outlook"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -4195,11 +4195,11 @@ dependencies = [
 
 [[package]]
 name = "triador-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "triador-eval"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "tokio",
@@ -4210,7 +4210,7 @@ dependencies = [
 
 [[package]]
 name = "triador-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "getrandom 0.4.4",
@@ -4227,7 +4227,7 @@ dependencies = [
 
 [[package]]
 name = "triador-sync"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "keyring-core",
