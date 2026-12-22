@@ -271,9 +271,9 @@ impl<T: TokenSource> OutlookConnector<T> {
     /// place, and a gone message as [`ConnectorError::NotFound`].
     ///
     /// Unlike [`move_message`](Self::move_message), nothing is read first:
-    /// the queue already checked each message's folder by the delta, and
-    /// Graph leaves a message moved to the folder it is in where it is, so
-    /// a repeat moves nothing.
+    /// the queue asks [`locate_messages`](Self::locate_messages) just
+    /// before, and Graph leaves a message moved to the folder it is in
+    /// where it is, so a repeat moves nothing.
     pub async fn move_messages(
         &self,
         moves: &[(MessageId, FolderId)],
@@ -300,6 +300,43 @@ impl<T: TokenSource> OutlookConnector<T> {
         Ok(answers
             .into_iter()
             .map(|answer| answer.map(|_| MoveOutcome::Moved).map_err(connector_error))
+            .collect())
+    }
+
+    /// The folder each message is in now, through `$batch`, up to 20 a
+    /// call, reading only `parentFolderId`. One result per message, in the
+    /// same order; a gone message gives [`ConnectorError::NotFound`].
+    pub async fn locate_messages(
+        &self,
+        messages: &[MessageId],
+    ) -> ConnectorResult<Vec<ConnectorResult<FolderId>>> {
+        if messages.is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.token().await?;
+        let requests: Vec<GraphRequest> = messages
+            .iter()
+            .map(|message| {
+                GraphRequest::get(format!(
+                    "me/messages/{}?$select=parentFolderId",
+                    segment(message.as_str())
+                ))
+            })
+            .collect();
+        let answers = self
+            .graph
+            .send_batch(&token, &requests)
+            .await
+            .map_err(connector_error)?;
+        Ok(answers
+            .into_iter()
+            .map(|answer| {
+                let answer = answer.map_err(connector_error)?;
+                let location: Location = serde_json::from_value(answer).map_err(|_| {
+                    ConnectorError::Unexpected("a message without its folder".into())
+                })?;
+                Ok(FolderId::new(location.parent_folder_id))
+            })
             .collect())
     }
 
@@ -536,6 +573,13 @@ impl<T: TokenSource> MailConnector for OutlookConnector<T> {
         moves: &[(MessageId, FolderId)],
     ) -> ConnectorResult<Vec<ConnectorResult<MoveOutcome>>> {
         OutlookConnector::move_messages(self, moves).await
+    }
+
+    async fn locate_messages(
+        &self,
+        messages: &[MessageId],
+    ) -> ConnectorResult<Vec<ConnectorResult<FolderId>>> {
+        OutlookConnector::locate_messages(self, messages).await
     }
 
     // The port asks for this method whenever its own feature is on, even in

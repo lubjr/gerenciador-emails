@@ -30,6 +30,7 @@ pub(crate) struct Calls {
     pub(crate) folder_parent: usize,
     pub(crate) move_message: usize,
     pub(crate) move_messages: usize,
+    pub(crate) locate_messages: usize,
     pub(crate) delete_permanently: usize,
 }
 
@@ -44,6 +45,7 @@ impl Calls {
             + self.folder_parent
             + self.move_message
             + self.move_messages
+            + self.locate_messages
             + self.delete_permanently
     }
 }
@@ -82,6 +84,8 @@ struct State {
     failing_moves: HashMap<MessageId, Vec<ConnectorError>>,
     /// How many moves each batched move call carried.
     batch_sizes: Vec<usize>,
+    /// Emails whose next locating fails, each with its errors in order.
+    failing_locates: HashMap<MessageId, Vec<ConnectorError>>,
 }
 
 struct Folder {
@@ -147,6 +151,7 @@ impl Default for FakeMailbox {
                 broken_details: HashMap::new(),
                 failing_moves: HashMap::new(),
                 batch_sizes: Vec::new(),
+                failing_locates: HashMap::new(),
             }),
         }
     }
@@ -296,6 +301,16 @@ impl FakeMailbox {
     pub(crate) fn fail_move(&self, id: &MessageId, error: ConnectorError) {
         self.lock()
             .failing_moves
+            .entry(id.clone())
+            .or_default()
+            .push(error);
+    }
+
+    /// The next locating of `id` fails with `error`, once. Called again,
+    /// the errors come in order.
+    pub(crate) fn fail_locate(&self, id: &MessageId, error: ConnectorError) {
+        self.lock()
+            .failing_locates
             .entry(id.clone())
             .or_default()
             .push(error);
@@ -644,6 +659,29 @@ impl MailConnector for FakeMailbox {
             std::future::pending::<()>().await;
         }
         Ok(results)
+    }
+
+    async fn locate_messages(
+        &self,
+        messages: &[MessageId],
+    ) -> ConnectorResult<Vec<ConnectorResult<FolderId>>> {
+        self.begin(|calls| &mut calls.locate_messages).await?;
+        let mut state = self.lock();
+        Ok(messages
+            .iter()
+            .map(|message| {
+                if let Some(errors) = state.failing_locates.get_mut(message)
+                    && !errors.is_empty()
+                {
+                    return Err(errors.remove(0));
+                }
+                state
+                    .messages
+                    .get(message)
+                    .map(|email| email.folder.clone())
+                    .ok_or(ConnectorError::NotFound)
+            })
+            .collect())
     }
 
     async fn folder_parent(&self, folder: &FolderId) -> ConnectorResult<FolderId> {

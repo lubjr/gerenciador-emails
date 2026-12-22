@@ -45,6 +45,8 @@ pub struct PendingMove {
     pub email: MessageId,
     /// The provider's ID of the folder it goes to.
     pub destination: FolderId,
+    /// The provider's ID of the folder it leaves.
+    pub origin: FolderId,
     /// Where the provider last said the email is.
     pub place: ProviderPlace,
 }
@@ -129,10 +131,11 @@ pub fn pending_moves(
 ) -> Result<Vec<PendingMove>, StoreError> {
     let mut statement = connection.prepare(
         "SELECT o.id, e.provider_id, t.provider_id, o.from_folder_id, o.to_folder_id,
-                e.outlook_folder_id, e.outside_tracked
+                e.outlook_folder_id, e.outside_tracked, f.provider_id
          FROM operations o
          JOIN emails e ON e.id = o.email_id
          JOIN folders t ON t.id = o.to_folder_id
+         JOIN folders f ON f.id = o.from_folder_id
          WHERE e.account_id = ?1 AND o.state = 'pending'
          ORDER BY o.id LIMIT ?2",
     )?;
@@ -145,10 +148,11 @@ pub fn pending_moves(
             row.get::<_, i64>(4)?,
             row.get::<_, i64>(5)?,
             row.get::<_, bool>(6)?,
+            row.get::<_, String>(7)?,
         ))
     })?;
     rows.map(|row| {
-        let (operation, email, destination, from, to, outlook, outside) = row?;
+        let (operation, email, destination, from, to, outlook, outside, origin) = row?;
         let place = if outside {
             ProviderPlace::Unknown
         } else if outlook == to {
@@ -162,6 +166,7 @@ pub fn pending_moves(
             id: OperationId(operation),
             email: MessageId::new(email),
             destination: FolderId::new(destination),
+            origin: FolderId::new(origin),
             place,
         })
     })

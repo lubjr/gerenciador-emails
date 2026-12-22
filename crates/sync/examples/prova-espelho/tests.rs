@@ -285,6 +285,24 @@ impl MailConnector for Mailbox {
         }
         Ok(results)
     }
+
+    async fn locate_messages(
+        &self,
+        messages: &[MessageId],
+    ) -> ConnectorResult<Vec<ConnectorResult<FolderId>>> {
+        let state = self.state.lock().unwrap();
+        Ok(messages
+            .iter()
+            .map(|message| {
+                state
+                    .emails
+                    .iter()
+                    .find(|(id, _, _)| id == message.as_str())
+                    .map(|(_, folder, _)| FolderId::new(folder))
+                    .ok_or(ConnectorError::NotFound)
+            })
+            .collect())
+    }
 }
 
 fn invented(id: &MessageId, folder: &str, received_at: OffsetDateTime) -> MessageDetails {

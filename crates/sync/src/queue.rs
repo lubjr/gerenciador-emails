@@ -16,7 +16,10 @@
 //!   if it is in the folder the move goes to.
 //!
 //! The moves to send go up to 20 in one call (Graph's `$batch`), each
-//! answer handled on its own (M3-15). A dropped connection or a sign-in
+//! answer handled on its own (M3-15). Just before each call, one more
+//! `$batch` reads where each of those emails is now, and only those still
+//! in the folder the move leaves are moved: one the person moved since the
+//! delta stays where they put it, and its move is dropped. A dropped connection or a sign-in
 //! request stops the queue with the moves still pending, for the next
 //! round. A short wait asked by the provider is waited, then only the
 //! moves it held are sent again. Nothing here logs.
@@ -164,6 +167,10 @@ async fn send<C: MailConnector, S: Sleep>(
 ) -> Result<(), SyncError> {
     let mut waits = 0;
     loop {
+        waiting = still_at_origin(connector, connection, waiting, now, summary).await?;
+        if waiting.is_empty() {
+            return Ok(());
+        }
         let moves: Vec<(MessageId, FolderId)> = waiting
             .iter()
             .map(|pending| (pending.email.clone(), pending.destination.clone()))
@@ -244,6 +251,75 @@ async fn send<C: MailConnector, S: Sleep>(
         waits += 1;
         summary.waits += 1;
         waiting = again;
+    }
+}
+
+/// Reads where each email of `waiting` is now, in one call, and keeps only
+/// the moves of those still in the folder the move leaves. The others end
+/// here: in the folder the move goes to, done; moved by the person since
+/// the delta or gone, dropped, so the app never takes an email from where
+/// the person put it; an error the queue does not handle, dropped as
+/// failed. A dropped connection or a sign-in request stops the queue with
+/// the moves still pending.
+async fn still_at_origin<C: MailConnector>(
+    connector: &C,
+    connection: &mut Connection,
+    waiting: Vec<PendingMove>,
+    now: OffsetDateTime,
+    summary: &mut QueueSummary,
+) -> Result<Vec<PendingMove>, SyncError> {
+    let emails: Vec<MessageId> = waiting
+        .iter()
+        .map(|pending| pending.email.clone())
+        .collect();
+    let places = match connector.locate_messages(&emails).await {
+        Ok(places) if places.len() == emails.len() => places,
+        Ok(_) => {
+            return Err(SyncError::Provider(ConnectorError::Unexpected(
+                "places for a different number of emails".into(),
+            )));
+        }
+        Err(
+            error @ (ConnectorError::Offline
+            | ConnectorError::RateLimited { .. }
+            | ConnectorError::SignInNeeded),
+        ) => return Err(error.into()),
+        // Nothing is moved without knowing where it is.
+        Err(_) => {
+            for pending in waiting {
+                queue::discard_move(connection, pending.id, now)?;
+                summary.failed += 1;
+            }
+            return Ok(Vec::new());
+        }
+    };
+    let mut to_move = Vec::new();
+    let mut stop = None;
+    for (pending, place) in waiting.into_iter().zip(places) {
+        match place {
+            Ok(folder) if folder == pending.origin => to_move.push(pending),
+            Ok(folder) if folder == pending.destination => {
+                queue::finish_move(connection, pending.id, now)?;
+                summary.done += 1;
+            }
+            Ok(_) | Err(ConnectorError::NotFound) => {
+                queue::discard_move(connection, pending.id, now)?;
+                summary.discarded += 1;
+            }
+            Err(
+                error @ (ConnectorError::Offline
+                | ConnectorError::RateLimited { .. }
+                | ConnectorError::SignInNeeded),
+            ) => stop = Some(error),
+            Err(_) => {
+                queue::discard_move(connection, pending.id, now)?;
+                summary.failed += 1;
+            }
+        }
+    }
+    match stop {
+        Some(error) => Err(error.into()),
+        None => Ok(to_move),
     }
 }
 

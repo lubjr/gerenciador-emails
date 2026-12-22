@@ -1095,3 +1095,70 @@ async fn no_move_asked_means_no_call() {
 
     assert!(results.is_empty());
 }
+
+/// Plays `$batch` for reading where messages are: each one in the folder
+/// named after it, but `gone`, which is not found.
+struct Places;
+
+impl Respond for Places {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let responses: Vec<Value> = body["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|call| {
+                assert_eq!(call["method"], "GET");
+                let url = call["url"].as_str().unwrap();
+                let id = url
+                    .strip_prefix("/me/messages/")
+                    .and_then(|rest| rest.strip_suffix("?$select=parentFolderId"))
+                    .unwrap();
+                match id {
+                    "gone" => json!({ "id": call["id"], "status": 404,
+                        "body": { "error": { "code": "ErrorItemNotFound", "message": "invented" } } }),
+                    _ => json!({ "id": call["id"], "status": 200,
+                        "body": { "id": id, "parentFolderId": format!("folder-of-{id}") } }),
+                }
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "responses": responses }))
+    }
+}
+
+#[tokio::test]
+async fn messages_are_located_in_one_call_reading_only_their_folder() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/$batch"))
+        .respond_with(Places)
+        .expect(1)
+        .mount(&server)
+        .await;
+    let ids = ["msg-001", "gone", "msg-003"].map(MessageId::new);
+
+    let places = connector(&server).locate_messages(&ids).await.unwrap();
+
+    assert_eq!(
+        places,
+        vec![
+            Ok(FolderId::new("folder-of-msg-001")),
+            Err(ConnectorError::NotFound),
+            Ok(FolderId::new("folder-of-msg-003")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn no_message_to_locate_means_no_call() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let places = connector(&server).locate_messages(&[]).await.unwrap();
+
+    assert!(places.is_empty());
+}

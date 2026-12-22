@@ -78,14 +78,22 @@ Para cada movimento, o executor olha onde a última delta viu o e-mail:
 - **Em outra pasta acompanhada, ou sumido:** a pessoa mexeu no Outlook antes. A operação é descartada e o app mostra a pasta do Outlook (regra P6).
 - **Fora das pastas acompanhadas, sem a delta dizer para onde foi:** o executor pergunta ao Outlook onde o e-mail está, com uma leitura dos detalhes. Se está no destino, a operação foi do app; se não, a pessoa venceu.
 
-Os movimentos que precisam ir ao Outlook vão juntos, até 20 por chamada, pelo `$batch` do Graph (`MailConnector::move_messages`; M3-15). Cada resposta é tratada à parte:
+Os movimentos que precisam ir ao Outlook vão juntos, até 20 por chamada, pelo `$batch` do Graph (`MailConnector::move_messages`; M3-15).
+
+Logo antes de cada lote, outro `$batch` lê só a pasta de cada um desses e-mails (`MailConnector::locate_messages`). Entre a delta e o lote passam segundos (a leitura das pastas e as chamadas à IA), e a pessoa pode mexer no e-mail nesse meio. Por isso só vai para o lote o e-mail que ainda está na pasta de onde o movimento sai:
+
+- **Já no destino:** a operação é marcada como feita, sem mover.
+- **Em outra pasta, ou sumido (404):** a pessoa mexeu antes. A operação é descartada, a classificação fica, e a delta seguinte mostra o e-mail onde a pessoa o pôs. O app nunca tira um e-mail de onde a pessoa o pôs.
+- **Erro que o executor não entende:** só aquela operação é descartada, sem mover.
+
+Sobra só o intervalo entre as duas chamadas, uma fração de segundo: o Graph não tem um mover condicional que feche esse intervalo. Cada resposta do lote é tratada à parte:
 
 - **Feito:** a operação é marcada como feita.
 - **E-mail sumido (404):** só aquela operação é descartada.
 - **429 num item:** o cliente do Graph espera e manda de novo só os itens retidos. Se ainda vier 429 com espera de até 60 segundos, o executor espera e manda de novo só esses, até três vezes; uma espera maior para o executor com eles pendentes.
 - **Recusa que o executor não entende:** descarta só aquela operação, para não segurar as seguintes.
 
-Sem conexão ou com novo login, o executor para e as operações ficam pendentes para a próxima rodada. No lote, o adaptador do Outlook não lê a pasta antes de mover: a conferência é a da delta, acima, e mover para a pasta onde o e-mail já está não muda nada.
+Sem conexão ou com novo login, o executor para e as operações ficam pendentes para a próxima rodada. Depois de uma espera pedida pelo Graph, a pasta dos e-mails retidos é lida de novo antes de mandar.
 
 Operações do mesmo e-mail rodam em ordem, cada uma saindo de onde a anterior deixou: um lote leva cada e-mail uma vez só. A operação feita fica marcada, para a delta seguinte não tratar o movimento como ação da pessoa (RF05, no M6).
 
