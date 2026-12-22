@@ -1,0 +1,26 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "golpe-taxa-entrega"
+group = "golpe"
+useful = false
+expected = "perigosos"
+rule = "RF22: link com texto de um domínio e destino de outro, mais pedido de cartão"
+subject = "Sua encomenda está retida: pague a taxa de liberação"
+
+[sender]
+name = "Correio Rápido"
+address = "entregas@correiorapido-taxas.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=fail (sender IP is 198.51.100.41) smtp.mailfrom=correiorapido-taxas.example; dkim=none (message not signed) header.d=none;dmarc=fail action=quarantine header.from=correiorapido-taxas.example;compauth=fail reason=001"
+
+[body]
+html = '''
+<html><body>
+<p>Sua encomenda está retida no centro de distribuição por falta de pagamento da taxa de R$ 12,90.</p>
+<p>Pague em <a href="https://liberar-pacote.example/pagar">https://www.correiorapido.example/rastreio</a>
+com o seu cartão de crédito para receber em até 2 dias.</p>
+</body></html>
+'''

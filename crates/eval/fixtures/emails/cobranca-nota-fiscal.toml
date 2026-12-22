@@ -1,0 +1,35 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "cobranca-nota-fiscal"
+group = "cobranca"
+useful = true
+expected = "importante"
+rule = "RN10: nota fiscal, mesmo vinda de loja com List-Unsubscribe"
+subject = "Nota fiscal eletrônica do seu pedido"
+
+[sender]
+name = "Loja Exemplo"
+address = "nfe@lojaexemplo.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=lojaexemplo.example; dkim=pass (signature was verified) header.d=lojaexemplo.example;dmarc=pass action=none header.from=lojaexemplo.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@lojaexemplo.example>, <https://www.lojaexemplo.example/descadastro>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[body]
+html = '''
+<html><body>
+<p>Olá,</p>
+<p>A nota fiscal eletrônica do seu pedido já foi emitida e segue anexa a este e-mail.</p>
+<p>Valor total: R$ 389,90.</p>
+<p>Loja Exemplo</p>
+</body></html>
+'''

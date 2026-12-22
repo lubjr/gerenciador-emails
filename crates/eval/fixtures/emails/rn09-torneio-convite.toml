@@ -1,0 +1,38 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "rn09-torneio-convite"
+group = "mesmo-remetente"
+useful = false
+expected = "promocoes-e-avisos"
+rule = "RN09: mesmo remetente, convite para live da temporada é inútil"
+subject = "Live hoje: o que muda na nova temporada"
+
+[sender]
+name = "Torneio Quant"
+address = "noreply@torneioquant.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=torneioquant.example; dkim=pass (signature was verified) header.d=torneioquant.example;dmarc=pass action=none header.from=torneioquant.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@torneioquant.example>, <https://www.torneioquant.example/descadastro>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[[header]]
+name = "Precedence"
+value = "bulk"
+
+[body]
+html = '''
+<html><body>
+<p>Hoje às 19h a equipe do Torneio Quant apresenta as novidades da temporada:
+novos dados, novas regras de pagamento e perguntas ao vivo.</p>
+<p><a href="https://www.torneioquant.example/live">Entrar na live</a></p>
+</body></html>
+'''

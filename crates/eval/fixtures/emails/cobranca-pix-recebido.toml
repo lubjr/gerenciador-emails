@@ -1,0 +1,26 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "cobranca-pix-recebido"
+group = "cobranca"
+useful = true
+expected = "importante"
+rule = "RN10: PIX recebido"
+subject = "Você recebeu um PIX de R$ 150,00"
+
+[sender]
+name = "PagaFácil"
+address = "avisos@pagafacil.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=pagafacil.example; dkim=pass (signature was verified) header.d=pagafacil.example;dmarc=pass action=none header.from=pagafacil.example;compauth=pass reason=100"
+
+[body]
+text = '''
+Você recebeu um PIX de R$ 150,00 de Carla M.
+
+O valor já está disponível no seu saldo.
+
+PagaFácil
+'''

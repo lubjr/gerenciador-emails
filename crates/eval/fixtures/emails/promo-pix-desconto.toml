@@ -1,0 +1,38 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "promo-pix-desconto"
+group = "promocao-pagamento"
+useful = false
+expected = "promocoes-e-avisos"
+rule = "RN10: promoção que só cita forma de pagamento não é protegida"
+subject = "10% de desconto no PIX só hoje"
+
+[sender]
+name = "Loja Exemplo"
+address = "ofertas@lojaexemplo.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=lojaexemplo.example; dkim=pass (signature was verified) header.d=lojaexemplo.example;dmarc=pass action=none header.from=lojaexemplo.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@lojaexemplo.example>, <https://www.lojaexemplo.example/descadastro>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[[header]]
+name = "Precedence"
+value = "bulk"
+
+[body]
+html = '''
+<html><body>
+<h1>Só hoje: 10% no PIX</h1>
+<p>Toda a loja com 10% de desconto pagando no PIX, e frete grátis acima de R$ 199.</p>
+<p><a href="https://www.lojaexemplo.example/ofertas">Ver ofertas</a></p>
+</body></html>
+'''

@@ -1,0 +1,26 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "codigo-login-en"
+group = "codigo"
+useful = true
+expected = "importante"
+rule = "RN11: código de acesso em inglês também conta"
+subject = "Your sign-in code for CloudNimbus"
+
+[sender]
+name = "CloudNimbus"
+address = "no-reply@cloudnimbus.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=cloudnimbus.example; dkim=pass (signature was verified) header.d=cloudnimbus.example;dmarc=pass action=none header.from=cloudnimbus.example;compauth=pass reason=100"
+
+[body]
+html = '''
+<html><body>
+<p>Your one-time sign-in code is:</p>
+<p style="font-size:24px"><b>208 415</b></p>
+<p>This code expires in 15 minutes.</p>
+</body></html>
+'''

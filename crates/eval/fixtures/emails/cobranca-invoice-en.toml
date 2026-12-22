@@ -1,0 +1,39 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "cobranca-invoice-en"
+group = "cobranca"
+useful = true
+expected = "importante"
+rule = "RN10: invoice em inglês, mesmo com List-Unsubscribe e Precedence bulk"
+subject = "Your CloudNimbus invoice for December is available"
+
+[sender]
+name = "CloudNimbus Billing"
+address = "billing@cloudnimbus.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=cloudnimbus.example; dkim=pass (signature was verified) header.d=cloudnimbus.example;dmarc=pass action=none header.from=cloudnimbus.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@cloudnimbus.example>, <https://www.cloudnimbus.example/unsubscribe>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[[header]]
+name = "Precedence"
+value = "bulk"
+
+[body]
+html = '''
+<html><body>
+<p>Hello,</p>
+<p>Your invoice for December is now available. Amount due: <b>USD 18.40</b>, due on January 5.</p>
+<p>The card on file will be charged automatically on the due date.</p>
+<p>CloudNimbus Billing</p>
+</body></html>
+'''

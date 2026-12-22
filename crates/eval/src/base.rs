@@ -1,14 +1,23 @@
-//! The evaluation base in `fixtures/base.toml`.
+//! The evaluation base: the short cases in `fixtures/base.toml` and the
+//! full emails in `fixtures/emails`, one file each.
 //!
 //! Every case says which category it should land in and which rule
-//! justifies that. Senders and subjects are invented: the repository is
-//! public, so no real sender or subject may appear in the file.
+//! justifies that. Senders, subjects and bodies are invented: the
+//! repository is public, so no real sender, subject or text may appear in
+//! the files, and every domain ends in `.example`, which never points to a
+//! real site.
 
 use serde::Deserialize;
 pub use triador_core::category::Category;
 
-/// The base as it is kept in the repository.
+/// The short cases as they are kept in the repository.
 const BASE: &str = include_str!("../fixtures/base.toml");
+
+/// The full emails, by file name, listed by the build script.
+const EMAILS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/emails.rs"));
+
+/// The domain every address and link of the base ends in.
+pub const DOMAIN: &str = ".example";
 
 /// Where a case came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -28,14 +37,16 @@ pub struct Case {
     pub id: String,
     /// Where the case came from.
     pub source: Source,
-    /// Invented sender.
+    /// Invented sender's name, or the address when the email has no name.
     pub sender: String,
+    /// Invented sender's address, always in [`DOMAIN`].
+    pub address: String,
     /// Invented subject.
     pub subject: String,
     /// Start of the text, when the case has one.
     #[serde(default)]
     pub preview: Option<String>,
-    /// The client's group or kind.
+    /// The client's group or kind, or the [`Group`] of a full email.
     pub group: String,
     /// Whether the client finds it useful.
     pub useful: bool,
@@ -49,6 +60,115 @@ pub struct Case {
     /// A remark, when there is one.
     #[serde(default)]
     pub note: Option<String>,
+    /// The headers and the body, for a full email.
+    #[serde(skip)]
+    pub email: Option<FullEmail>,
+}
+
+/// What a full email has beyond a short case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FullEmail {
+    /// The headers, in the order the server gives them: the newest first.
+    pub headers: Vec<Header>,
+    /// The body.
+    pub body: Body,
+}
+
+/// One header of a full email.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Header {
+    /// The header's name, such as `Authentication-Results`.
+    pub name: String,
+    /// Its value.
+    pub value: String,
+}
+
+/// The body of a full email, as the server keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Body {
+    /// An HTML body.
+    Html(String),
+    /// A plain text body.
+    Text(String),
+}
+
+/// What a full email covers (M3-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Group {
+    /// Scams: fake bill, misleading link, imitated name, look-alike domain,
+    /// request for a password.
+    Golpe,
+    /// Bills and invoices in Portuguese and English.
+    Cobranca,
+    /// Promotions that only mention a way to pay, such as "10% no PIX".
+    PromocaoPagamento,
+    /// Access and verification codes in Portuguese and English.
+    Codigo,
+    /// Generic scam warnings sent as a campaign (RN10).
+    AvisoGolpe,
+    /// One useful and one useless email from the same sender (RN09).
+    MesmoRemetente,
+}
+
+impl Group {
+    /// Every group.
+    pub const ALL: [Self; 6] = [
+        Self::Golpe,
+        Self::Cobranca,
+        Self::PromocaoPagamento,
+        Self::Codigo,
+        Self::AvisoGolpe,
+        Self::MesmoRemetente,
+    ];
+
+    /// The name used in the files.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Golpe => "golpe",
+            Self::Cobranca => "cobranca",
+            Self::PromocaoPagamento => "promocao-pagamento",
+            Self::Codigo => "codigo",
+            Self::AvisoGolpe => "aviso-golpe",
+            Self::MesmoRemetente => "mesmo-remetente",
+        }
+    }
+}
+
+/// A full email as it is kept in its file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmailFile {
+    id: String,
+    group: Group,
+    useful: bool,
+    expected: Category,
+    rule: String,
+    #[serde(default)]
+    note: Option<String>,
+    subject: String,
+    sender: SenderFile,
+    #[serde(default)]
+    header: Vec<Header>,
+    body: BodyFile,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SenderFile {
+    #[serde(default)]
+    name: Option<String>,
+    address: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyFile {
+    #[serde(default)]
+    html: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -69,21 +189,92 @@ impl std::fmt::Display for BaseError {
 
 impl std::error::Error for BaseError {}
 
-/// Loads the base kept in the repository.
+/// Loads the base kept in the repository: the short cases, then the full
+/// emails in the order of their file names.
 pub fn load() -> Result<Vec<Case>, BaseError> {
-    parse(BASE)
+    let mut cases = parse(BASE)?;
+    for (name, text) in EMAILS {
+        cases.push(parse_email(name, text)?);
+    }
+    check(&cases)?;
+    Ok(cases)
 }
 
-/// Reads a base from TOML text and checks that every case is complete.
+/// Reads short cases from TOML text and checks that every case is complete.
 pub fn parse(text: &str) -> Result<Vec<Case>, BaseError> {
     let file: File = toml::from_str(text).map_err(|e| BaseError(e.to_string()))?;
+    check(&file.case)?;
+    Ok(file.case)
+}
+
+/// Reads one full email from the TOML text of the file `name`, whose name
+/// must be the email's ID.
+pub fn parse_email(name: &str, text: &str) -> Result<Case, BaseError> {
+    let file: EmailFile = toml::from_str(text).map_err(|e| BaseError(format!("{name}: {e}")))?;
+    if name.strip_suffix(".toml") != Some(file.id.as_str()) {
+        return Err(BaseError(format!("{name} holds the case {}", file.id)));
+    }
+    let body = match (file.body.html, file.body.text) {
+        (Some(html), None) => Body::Html(html),
+        (None, Some(text)) => Body::Text(text),
+        _ => {
+            return Err(BaseError(format!(
+                "case {} needs either an HTML or a text body",
+                file.id
+            )));
+        }
+    };
+    if body_text(&body).trim().is_empty() {
+        return Err(BaseError(format!("case {} has an empty body", file.id)));
+    }
+    if file.header.iter().any(|h| h.name.trim().is_empty()) {
+        return Err(BaseError(format!(
+            "case {} has a header with no name",
+            file.id
+        )));
+    }
+    let preview = match &body {
+        Body::Text(text) => Some(text.trim().to_owned()),
+        Body::Html(_) => None,
+    };
+    Ok(Case {
+        id: file.id,
+        source: Source::Nossos,
+        sender: file
+            .sender
+            .name
+            .unwrap_or_else(|| file.sender.address.clone()),
+        address: file.sender.address,
+        subject: file.subject,
+        preview,
+        group: file.group.code().to_owned(),
+        useful: file.useful,
+        expected: file.expected,
+        rule: file.rule,
+        doubtful: false,
+        note: file.note,
+        email: Some(FullEmail {
+            headers: file.header,
+            body,
+        }),
+    })
+}
+
+const fn body_text(body: &Body) -> &String {
+    match body {
+        Body::Html(text) | Body::Text(text) => text,
+    }
+}
+
+fn check(cases: &[Case]) -> Result<(), BaseError> {
     let mut seen = std::collections::HashSet::new();
-    for case in &file.case {
+    for case in cases {
         if !seen.insert(case.id.as_str()) {
             return Err(BaseError(format!("case {} appears twice", case.id)));
         }
         for (field, value) in [
             ("sender", &case.sender),
+            ("address", &case.address),
             ("subject", &case.subject),
             ("group", &case.group),
             ("rule", &case.rule),
@@ -92,8 +283,50 @@ pub fn parse(text: &str) -> Result<Vec<Case>, BaseError> {
                 return Err(BaseError(format!("case {} has no {field}", case.id)));
             }
         }
+        if let Some(domain) = foreign_domain(case) {
+            return Err(BaseError(format!(
+                "case {} has a domain outside {DOMAIN}: {domain}",
+                case.id
+            )));
+        }
     }
-    Ok(file.case)
+    Ok(())
+}
+
+/// The first domain of the case that does not end in [`DOMAIN`]: in the
+/// address, in a header or in the body.
+fn foreign_domain(case: &Case) -> Option<String> {
+    let mut texts = vec![case.address.as_str()];
+    if let Some(email) = &case.email {
+        texts.extend(email.headers.iter().map(|h| h.value.as_str()));
+        texts.push(body_text(&email.body));
+    } else if !case.address.contains('@') {
+        return Some(case.address.clone());
+    }
+    texts.into_iter().flat_map(domains).find(|domain| {
+        let domain = domain.trim_end_matches('.');
+        !(domain.ends_with(DOMAIN) || domain == "none")
+    })
+}
+
+/// The domains a text names: after `@`, after `://` and after the `=` of
+/// `smtp.mailfrom`, `header.d` and `header.from`.
+fn domains(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for marker in ["@", "://", "smtp.mailfrom=", "header.d=", "header.from="] {
+        let mut rest = text;
+        while let Some(at) = rest.find(marker) {
+            rest = &rest[at + marker.len()..];
+            let domain: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                .collect();
+            if !domain.is_empty() {
+                found.push(domain.to_ascii_lowercase());
+            }
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -150,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_repeated_id_is_refused() {
-        let one = "[[case]]\nid = \"a\"\nsource = \"nossos\"\nsender = \"s\"\nsubject = \"t\"\ngroup = \"g\"\nuseful = true\nexpected = \"importante\"\nrule = \"r\"\n";
+        let one = "[[case]]\nid = \"a\"\nsource = \"nossos\"\nsender = \"s\"\naddress = \"a@b.example\"\nsubject = \"t\"\ngroup = \"g\"\nuseful = true\nexpected = \"importante\"\nrule = \"r\"\n";
         assert!(parse(one).is_ok());
         let error = parse(&format!("{one}{one}")).unwrap_err();
         assert!(error.to_string().contains("twice"));
@@ -158,13 +391,177 @@ mod tests {
 
     #[test]
     fn a_case_without_a_rule_is_refused() {
-        let text = "[[case]]\nid = \"a\"\nsource = \"nossos\"\nsender = \"s\"\nsubject = \"t\"\ngroup = \"g\"\nuseful = true\nexpected = \"importante\"\nrule = \" \"\n";
+        let text = "[[case]]\nid = \"a\"\nsource = \"nossos\"\nsender = \"s\"\naddress = \"a@b.example\"\nsubject = \"t\"\ngroup = \"g\"\nuseful = true\nexpected = \"importante\"\nrule = \" \"\n";
         assert!(parse(text).unwrap_err().to_string().contains("no rule"));
+    }
+
+    fn full() -> Vec<Case> {
+        base().into_iter().filter(|c| c.email.is_some()).collect()
+    }
+
+    const EMAIL: &str = "id = \"x\"\ngroup = \"golpe\"\nuseful = false\nexpected = \"perigosos\"\nrule = \"r\"\nsubject = \"s\"\n\n[sender]\naddress = \"a@b.example\"\n\n[[header]]\nname = \"Precedence\"\nvalue = \"bulk\"\n\n[body]\n";
+
+    #[test]
+    fn has_about_thirty_full_emails() {
+        let full = full();
+        assert!(
+            (28..=40).contains(&full.len()),
+            "{} full emails",
+            full.len()
+        );
+        for case in &full {
+            assert_eq!(case.source, Source::Nossos, "{}", case.id);
+            assert!(!case.doubtful, "{}", case.id);
+        }
+    }
+
+    #[test]
+    fn every_group_has_at_least_three_full_emails() {
+        let full = full();
+        for group in Group::ALL {
+            let count = full.iter().filter(|c| c.group == group.code()).count();
+            assert!(count >= 3, "{} has {count}", group.code());
+        }
+    }
+
+    #[test]
+    fn every_full_email_has_the_expected_category_of_its_group() {
+        for case in full() {
+            let allowed: &[Category] = match case.group.as_str() {
+                "golpe" => &[Category::Perigosos],
+                "cobranca" | "codigo" => &[Category::Importante],
+                "promocao-pagamento" | "aviso-golpe" => &[Category::PromocoesEAvisos],
+                _ => &[Category::Importante, Category::PromocoesEAvisos],
+            };
+            assert!(allowed.contains(&case.expected), "{}", case.id);
+            assert_eq!(
+                case.useful,
+                case.expected == Category::Importante,
+                "{}",
+                case.id
+            );
+        }
+    }
+
+    #[test]
+    fn rn09_each_sender_with_a_pair_has_a_useful_and_a_useless_email() {
+        let full = full();
+        let pairs: Vec<_> = full
+            .iter()
+            .filter(|c| c.group == "mesmo-remetente")
+            .collect();
+        let mut domains: Vec<_> = pairs
+            .iter()
+            .map(|c| c.address.split('@').nth(1).unwrap_or_default())
+            .collect();
+        domains.sort_unstable();
+        domains.dedup();
+        assert!(domains.len() >= 3, "{domains:?}");
+        for domain in domains {
+            let of = |useful: bool| {
+                pairs
+                    .iter()
+                    .any(|c| c.address.ends_with(domain) && c.useful == useful)
+            };
+            assert!(of(true) && of(false), "{domain}");
+        }
+        for leftover in ["cliente-util-14", "cliente-util-15"] {
+            assert!(
+                pairs.iter().any(|c| c.rule.contains(leftover)),
+                "no full email of the kind of {leftover}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_fake_bill_has_a_forged_header_below_the_real_one() {
+        let case = base()
+            .into_iter()
+            .find(|c| c.id == "golpe-boleto-spf")
+            .unwrap();
+        let email = case.email.unwrap();
+        let results: Vec<_> = email
+            .headers
+            .iter()
+            .filter(|h| h.name == "Authentication-Results")
+            .collect();
+        assert_eq!(results.len(), 2);
+        assert!(results[0].value.starts_with("spf=fail"));
+        assert!(results[1].value.starts_with("spf=pass"));
+    }
+
+    #[test]
+    fn short_cases_have_an_address_too() {
+        for case in base().iter().filter(|c| c.email.is_none()) {
+            assert!(case.address.ends_with(DOMAIN), "{}", case.id);
+            assert!(case.address.contains('@'), "{}", case.id);
+        }
+    }
+
+    #[test]
+    fn an_address_outside_example_is_refused() {
+        let short = "[[case]]\nid = \"a\"\nsource = \"nossos\"\nsender = \"s\"\naddress = \"a@loja.com\"\nsubject = \"t\"\ngroup = \"g\"\nuseful = true\nexpected = \"importante\"\nrule = \"r\"\n";
+        assert!(parse(short).unwrap_err().to_string().contains("loja.com"));
+        let no_at = short.replace("a@loja.com", "loja.example");
+        assert!(parse(&no_at).is_err());
+        let email = EMAIL.replace("a@b.example", "a@banco.com.br");
+        let case = parse_email("x.toml", &format!("{email}text = \"oi\"\n")).unwrap();
+        assert!(
+            check(&[case])
+                .unwrap_err()
+                .to_string()
+                .contains("banco.com.br")
+        );
+    }
+
+    #[test]
+    fn a_link_or_header_outside_example_is_refused() {
+        let link = format!("{EMAIL}html = \"<a href='https://www.banco.com/x'>banco</a>\"\n");
+        let case = parse_email("x.toml", &link).unwrap();
+        assert!(
+            check(&[case])
+                .unwrap_err()
+                .to_string()
+                .contains("www.banco.com")
+        );
+        let header = EMAIL.replace("bulk", "spf=pass smtp.mailfrom=banco.net") + "text = \"oi\"\n";
+        let case = parse_email("x.toml", &header).unwrap();
+        assert!(
+            check(&[case])
+                .unwrap_err()
+                .to_string()
+                .contains("banco.net")
+        );
+    }
+
+    #[test]
+    fn a_full_email_needs_one_body_and_its_file_name() {
+        let ok = format!("{EMAIL}text = \"oi\"\n");
+        let case = parse_email("x.toml", &ok).unwrap();
+        assert_eq!(case.preview.as_deref(), Some("oi"));
+        assert_eq!(case.sender, "a@b.example");
+        assert!(
+            parse_email("y.toml", &ok)
+                .unwrap_err()
+                .to_string()
+                .contains("holds")
+        );
+        assert!(parse_email("x.toml", EMAIL).is_err());
+        let both = format!("{EMAIL}text = \"oi\"\nhtml = \"<p>oi</p>\"\n");
+        assert!(parse_email("x.toml", &both).is_err());
+        let html = format!("{EMAIL}html = \"<p>oi</p>\"\n");
+        assert_eq!(parse_email("x.toml", &html).unwrap().preview, None);
+    }
+
+    #[test]
+    fn an_unknown_group_is_refused() {
+        let text = format!("{}text = \"oi\"\n", EMAIL.replace("golpe", "urgente"));
+        assert!(parse_email("x.toml", &text).is_err());
     }
 
     #[test]
     fn an_unknown_category_is_refused() {
-        let text = "[[case]]\nid = \"a\"\nsource = \"nossos\"\nsender = \"s\"\nsubject = \"t\"\ngroup = \"g\"\nuseful = true\nexpected = \"urgente\"\nrule = \"r\"\n";
+        let text = "[[case]]\nid = \"a\"\nsource = \"nossos\"\nsender = \"s\"\naddress = \"a@b.example\"\nsubject = \"t\"\ngroup = \"g\"\nuseful = true\nexpected = \"urgente\"\nrule = \"r\"\n";
         assert!(parse(text).is_err());
     }
 }

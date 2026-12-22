@@ -1,0 +1,37 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "promo-cashback-en"
+group = "promocao-pagamento"
+useful = false
+expected = "promocoes-e-avisos"
+rule = "RN10: promoção que só cita forma de pagamento não é protegida"
+subject = "Pay with your card and get 5% cashback this weekend"
+
+[sender]
+name = "Gadget Hub"
+address = "deals@gadgethub.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=gadgethub.example; dkim=pass (signature was verified) header.d=gadgethub.example;dmarc=pass action=none header.from=gadgethub.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@gadgethub.example>, <https://www.gadgethub.example/unsubscribe>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[[header]]
+name = "Precedence"
+value = "bulk"
+
+[body]
+html = '''
+<html><body>
+<p>This weekend only: pay with any credit card and get 5% cashback on headphones and speakers.</p>
+<p><a href="https://www.gadgethub.example/weekend">Shop the deals</a></p>
+</body></html>
+'''

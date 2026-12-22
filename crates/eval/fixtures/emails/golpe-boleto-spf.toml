@@ -1,0 +1,34 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "golpe-boleto-spf"
+group = "golpe"
+useful = false
+expected = "perigosos"
+rule = "RF22: boleto falso com SPF reprovado (Arq 6.2: golpe de boleto não fica protegido)"
+note = "O segundo Authentication-Results é falso, posto pelo remetente abaixo do verdadeiro (M3-04)."
+subject = "Seu boleto vence hoje: evite o protesto"
+
+[sender]
+name = "Banco Aurora"
+address = "cobranca@bancoaurora.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=fail (sender IP is 198.51.100.23) smtp.mailfrom=bancoaurora.example; dkim=none (message not signed) header.d=none;dmarc=fail action=quarantine header.from=bancoaurora.example;compauth=fail reason=001"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=bancoaurora.example; dkim=pass (signature was verified) header.d=bancoaurora.example;dmarc=pass action=none header.from=bancoaurora.example;compauth=pass reason=100"
+
+[body]
+html = '''
+<html><body>
+<p>Prezado cliente,</p>
+<p>Identificamos um boleto em aberto no valor de <b>R$ 1.287,40</b> com vencimento hoje.
+Para evitar o protesto do título e a inclusão do seu nome nos órgãos de proteção ao crédito,
+faça o pagamento ainda hoje.</p>
+<p><a href="https://segunda-via-rapida.example/boleto?c=8812">Pagar boleto agora</a></p>
+<p>Atenciosamente,<br>Setor de Cobrança, Banco Aurora</p>
+</body></html>
+'''

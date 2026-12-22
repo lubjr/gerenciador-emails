@@ -1,0 +1,28 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "cobranca-receipt-en"
+group = "cobranca"
+useful = true
+expected = "importante"
+rule = "RN10: recibo de pagamento em inglês"
+subject = "Your receipt from Streamly"
+
+[sender]
+name = "Streamly"
+address = "receipts@streamly.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=streamly.example; dkim=pass (signature was verified) header.d=streamly.example;dmarc=pass action=none header.from=streamly.example;compauth=pass reason=100"
+
+[body]
+text = '''
+Thanks for your payment.
+
+Plan: Streamly Premium (monthly)
+Amount paid: USD 9.99
+Payment method: card ending in 2231
+
+Streamly
+'''

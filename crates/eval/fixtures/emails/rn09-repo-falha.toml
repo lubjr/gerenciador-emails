@@ -1,0 +1,37 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "rn09-repo-falha"
+group = "mesmo-remetente"
+useful = true
+expected = "importante"
+rule = "RN09: mesmo remetente, aviso do projeto dele é útil"
+subject = "[meu-projeto] Run failed: CI - main"
+
+[sender]
+name = "CodeHub"
+address = "notifications@codehub.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=codehub.example; dkim=pass (signature was verified) header.d=codehub.example;dmarc=pass action=none header.from=codehub.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@codehub.example>, <https://www.codehub.example/notifications/unsubscribe>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[body]
+text = '''
+Run failed for main.
+
+Repository: dev-exemplo/meu-projeto
+Workflow: CI
+Job: test (ubuntu-latest)
+Duration: 3m 12s
+
+View the run on CodeHub to see the logs.
+'''

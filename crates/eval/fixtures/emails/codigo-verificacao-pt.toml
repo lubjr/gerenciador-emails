@@ -1,0 +1,24 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "codigo-verificacao-pt"
+group = "codigo"
+useful = true
+expected = "importante"
+rule = "RN11: código de verificação fica na caixa enquanto vale"
+subject = "Código de verificação da sua conta"
+
+[sender]
+name = "RedeProfissional"
+address = "seguranca@redeprofissional.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=redeprofissional.example; dkim=pass (signature was verified) header.d=redeprofissional.example;dmarc=pass action=none header.from=redeprofissional.example;compauth=pass reason=100"
+
+[body]
+text = '''
+Seu código de verificação é 551204.
+
+Digite o código na tela de login para confirmar que é você.
+'''

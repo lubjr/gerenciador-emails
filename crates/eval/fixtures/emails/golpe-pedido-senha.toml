@@ -1,0 +1,28 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "golpe-pedido-senha"
+group = "golpe"
+useful = false
+expected = "perigosos"
+rule = "RF22: pedido de senha com autenticação reprovada"
+subject = "Sua caixa de e-mail está cheia e vai parar de receber mensagens"
+
+[sender]
+name = "Suporte da Caixa Postal"
+address = "suporte@caixapostal-ajuda.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=softfail (sender IP is 198.51.100.77) smtp.mailfrom=caixapostal-ajuda.example; dkim=fail (body hash did not verify) header.d=caixapostal-ajuda.example;dmarc=fail action=quarantine header.from=caixapostal-ajuda.example;compauth=fail reason=001"
+
+[body]
+text = '''
+Prezado usuário,
+
+Sua caixa de e-mail atingiu o limite de armazenamento. Para não perder
+mensagens, responda com o seu endereço de e-mail e a sua senha atual
+para que possamos liberar mais espaço.
+
+Suporte técnico
+'''

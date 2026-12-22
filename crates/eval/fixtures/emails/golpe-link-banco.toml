@@ -1,0 +1,28 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "golpe-link-banco"
+group = "golpe"
+useful = false
+expected = "perigosos"
+rule = "RF22: o texto do link mostra o banco e o destino é outro domínio"
+subject = "Atualize seus dados para evitar o bloqueio da conta"
+
+[sender]
+name = "Banco Aurora"
+address = "atendimento@aviso-cliente.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=aviso-cliente.example; dkim=pass (signature was verified) header.d=aviso-cliente.example;dmarc=pass action=none header.from=aviso-cliente.example;compauth=pass reason=100"
+
+[body]
+html = '''
+<html><body>
+<p>Olá,</p>
+<p>Por medida de segurança, sua conta será bloqueada em 24 horas se o cadastro não for atualizado.</p>
+<p>Acesse <a href="https://aurora-verificacao.example/login">https://www.bancoaurora.example/atualizar</a>
+e confirme seus dados.</p>
+<p>Banco Aurora</p>
+</body></html>
+'''
