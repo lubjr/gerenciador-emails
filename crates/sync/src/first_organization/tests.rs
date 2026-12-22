@@ -305,48 +305,92 @@ fn an_email_arriving_during_the_organization_comes_in_by_the_delta() {
     assert_eq!(setup.rows(), (31, 31));
 }
 
-#[test]
-fn the_round_leaves_the_inbox_to_the_organization_until_it_ends() {
-    let mut setup = Setup::new();
-    let pausing = setup.recorder(false, Some(1));
-    setup.organize(&pausing).unwrap();
-
-    let during = block_on(sync_folders(
+fn round(setup: &mut Setup) -> crate::round::RoundSummary {
+    block_on(sync_folders(
         &setup.mailbox,
         &mut setup.connection,
         setup.account,
         None,
     ))
-    .unwrap();
-    assert!(during.inbox_left_to_first_organization);
-    assert_eq!(setup.rows().0, 7);
+    .unwrap()
+}
 
-    first_organization::resume(&setup.connection, setup.account).unwrap();
-    setup.organize(&pausing).unwrap();
-    setup
-        .mailbox
-        .deliver(invented_email("after", &setup.mailbox.inbox(), now()));
-    let after = block_on(sync_folders(
-        &setup.mailbox,
-        &mut setup.connection,
-        setup.account,
-        None,
-    ))
-    .unwrap();
-
-    assert!(!after.inbox_left_to_first_organization);
-    let inbox = after
+fn inbox_of(round: &crate::round::RoundSummary) -> crate::round::FolderSummary {
+    round
         .folders
         .iter()
         .find(|(role, _)| *role == FolderRole::Inbox)
         .unwrap()
-        .1;
+        .1
+}
+
+#[test]
+fn the_round_leaves_the_inbox_to_a_running_organization() {
+    let mut setup = Setup::new();
+    let triage = setup.recorder(false, None);
+    // Stopped by a dropped connection after the first page, still running.
+    setup.mailbox.offline_from(4);
+    assert!(setup.organize(&triage).is_err());
+    setup.mailbox.reconnect();
+    setup
+        .mailbox
+        .deliver(invented_email("arrived", &setup.mailbox.inbox(), now()));
+
+    let during = round(&mut setup);
+
+    assert!(during.inbox_left_to_first_organization);
+    assert_eq!(setup.rows().0, 7);
+}
+
+#[test]
+fn a_paused_organization_leaves_the_new_emails_to_the_round() {
+    let mut setup = Setup::new();
+    let pausing = setup.recorder(false, Some(1));
+    let paused = setup.organize(&pausing).unwrap();
     assert_eq!(
-        inbox.added, 1,
-        "the same cursor goes on, with no read again"
+        (paused.progress.state, paused.progress.done),
+        (OrganizationState::Paused, 7)
     );
-    assert!(!inbox.read_again);
+    setup
+        .mailbox
+        .deliver(invented_email("na-pausa", &setup.mailbox.inbox(), now()));
+
+    let during = round(&mut setup);
+
+    // Only the email that arrived goes in: the older ones wait for the
+    // organization, which is still paused where it stopped.
+    assert!(!during.inbox_left_to_first_organization);
+    assert_eq!(inbox_of(&during).added, 1);
+    assert_eq!(setup.rows(), (8, 8));
+    let progress = first_organization::progress(&setup.connection, setup.account)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (progress.state, progress.done),
+        (OrganizationState::Paused, 7)
+    );
+    assert_eq!(inbox_of(&round(&mut setup)).added, 0, "nothing comes twice");
+
+    first_organization::resume(&setup.connection, setup.account).unwrap();
+    let resumed = setup.organize(&pausing).unwrap();
+
+    // It goes on from its own cursor: each older email sorted once, and the
+    // one from the pause kept, not added again.
+    assert_eq!(resumed.progress.state, OrganizationState::Finished);
+    assert_eq!(sorted(&pausing.seen), (0..30).collect::<Vec<_>>());
     assert_eq!(setup.rows(), (31, 31));
+
+    setup
+        .mailbox
+        .deliver(invented_email("depois", &setup.mailbox.inbox(), now()));
+    let after = round(&mut setup);
+
+    // The organization's cursor is now the inbox's: the email from the
+    // pause comes back as a known one, and only the new one goes in.
+    assert!(!after.inbox_left_to_first_organization);
+    assert_eq!(inbox_of(&after).added, 1);
+    assert!(!inbox_of(&after).read_again);
+    assert_eq!(setup.rows(), (32, 32));
 }
 
 #[test]

@@ -221,6 +221,58 @@ fn foreign_keys_are_enforced() {
     assert!(orphan.is_err());
 }
 
+#[test]
+fn an_unfinished_organization_takes_its_cursor_from_the_inbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut connection = open(&dir.path().join("db"), Some(&key())).unwrap();
+    apply(&mut connection, &MIGRATIONS[..1]).unwrap();
+    // Two invented accounts at version 1: one organizing, one finished.
+    connection
+        .execute_batch(
+            "INSERT INTO accounts (id, provider, provider_account_id)
+                 VALUES (1, 'outlook', 'organizando'), (2, 'outlook', 'terminada');
+             INSERT INTO folders (id, account_id, role, provider_id)
+                 VALUES (1, 1, 'inbox', 'caixa-1'), (2, 1, 'look', 'olhar-1'),
+                        (3, 2, 'inbox', 'caixa-2');
+             INSERT INTO delta_state (folder_id, cursor)
+                 VALUES (1, 'cursor-da-organizacao'), (2, 'cursor-olhar'), (3, 'cursor-normal');
+             INSERT INTO first_organization (account_id, since, state, done, total)
+                 VALUES (1, '2026-11-20T12:00:00Z', 'paused', 7, 60),
+                        (2, '2026-11-20T12:00:00Z', 'finished', 60, 60);",
+        )
+        .unwrap();
+
+    apply(&mut connection, MIGRATIONS).unwrap();
+
+    let organization = |account: i64| -> (Option<String>, Option<String>) {
+        connection
+            .query_row(
+                "SELECT cursor, started_at FROM first_organization WHERE account_id = ?1",
+                [account],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    };
+    let cursors: Vec<(i64, String)> = connection
+        .prepare("SELECT folder_id, cursor FROM delta_state ORDER BY folder_id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+
+    let (cursor, started_at) = organization(1);
+    assert_eq!(cursor.as_deref(), Some("cursor-da-organizacao"));
+    assert!(started_at.is_some_and(|date| date.ends_with('Z')));
+    assert_eq!(organization(2), (None, None));
+    // The organizing account's inbox starts a read of its own; the other
+    // folders and the finished account keep theirs.
+    assert_eq!(
+        cursors,
+        vec![(2, "cursor-olhar".into()), (3, "cursor-normal".into())]
+    );
+}
+
 /// A migration on `main` is never edited. If this fails, put the change in
 /// a new migration and restore the old file.
 #[test]
@@ -234,7 +286,7 @@ fn released_migrations_are_never_edited() {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             })
     }
-    let released: [u64; 1] = [RELEASED_0001];
+    let released: [u64; 2] = [RELEASED_0001, RELEASED_0002];
     for (index, expected) in released.iter().enumerate() {
         assert_eq!(
             fingerprint(MIGRATIONS[index]),
@@ -246,3 +298,4 @@ fn released_migrations_are_never_edited() {
 }
 
 const RELEASED_0001: u64 = 14970753380922793024;
+const RELEASED_0002: u64 = 2733855267720379748;

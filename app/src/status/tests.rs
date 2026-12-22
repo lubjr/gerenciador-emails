@@ -55,7 +55,7 @@ fn database(dir: &tempfile::TempDir) -> (Connection, AccountId) {
     ] {
         mirror::save_folder(&connection, account, role, &FolderId::new(id)).unwrap();
     }
-    first_organization::start(&connection, account, at(), 5).unwrap();
+    first_organization::start(&connection, account, at(), at(), 5).unwrap();
     let page = Page {
         folder: FolderRole::Inbox,
         new_messages: ["m1", "m2", "m3"].map(email).to_vec(),
@@ -134,4 +134,34 @@ fn the_status_is_only_numbers_and_fixed_words() {
     assert!(!json.contains("inventad"), "{json}");
     assert!(!json.contains("exemplo"), "{json}");
     assert!(json.contains("\"pendingMoves\":1"), "{json}");
+}
+
+#[test]
+fn a_paused_organization_shows_where_it_stopped_while_the_inbox_grows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut connection, account) = database(&dir);
+    first_organization::pause(&connection, account).unwrap();
+    // An email the round read while the organization was paused.
+    let arrived = Page {
+        folder: FolderRole::Inbox,
+        new_messages: vec![email("na-pausa")],
+        changes: vec![],
+        cursor: DeltaCursor::new("inbox-new"),
+    };
+    mirror::apply_page(&mut connection, account, &arrived).unwrap();
+
+    let status = read(&connection, Some(account), SchedulerState::default()).unwrap();
+
+    assert_eq!(
+        status.first_organization,
+        Some(OrganizationStatus {
+            state: "paused",
+            done: 3,
+            total: 5
+        })
+    );
+    assert!(status.folders.contains(&FolderCount {
+        folder: "inbox",
+        emails: 3
+    }));
 }

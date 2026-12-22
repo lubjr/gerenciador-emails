@@ -24,7 +24,7 @@ Todos levam `--conta <endereço da conta de teste>`.
 - `prova-espelho login`: abre o navegador para entrar. Se a conta que entrou não for a informada, o login é descartado.
 - `prova-espelho organizar`: faz a primeira organização da Caixa de Entrada, com os e-mails dos últimos 30 dias (ou os dias de `first_organization_days`). Mostra o progresso. Para pausar, digite `P` e aperte Enter: a organização para depois da página em andamento. Nas versões do M2 todo e-mail fica na Caixa de Entrada.
 - `prova-espelho retomar`: continua a primeira organização pausada.
-- `prova-espelho sincronizar`: roda uma rodada, como o app: lê as mudanças de cada pasta acompanhada e depois a fila de movimentos. Precisa da primeira organização começada. Enquanto ela não termina, a Caixa de Entrada fica com ela.
+- `prova-espelho sincronizar`: roda uma rodada, como o app: lê as mudanças de cada pasta acompanhada e depois a fila de movimentos. Precisa da primeira organização começada. Com ela pausada, a rodada lê os e-mails novos da Caixa de Entrada, e os mais antigos esperam a organização seguir.
 - `prova-espelho relatorio`: compara cada pasta acompanhada, nos dias da primeira organização. Para cada pasta mostra três números: quantos e-mails o banco tem, quantos o Outlook conta (`$count`) e quantos uma primeira leitura de mudanças, do começo, traz como novos. Diz "confere" quando os três batem. Mostra também o progresso da primeira organização e os movimentos pendentes na fila. Não muda nada, nem no banco nem no Outlook.
 - `prova-espelho limpar`: apaga deste computador o banco, a chave do banco e o login guardado, depois de você digitar `sim`. É o que o desconectar do app vai fazer. Nada muda no Outlook.
 

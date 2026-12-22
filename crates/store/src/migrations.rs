@@ -12,7 +12,10 @@ use crate::cipher::StoreError;
 
 /// The app's migrations, in order. Migration `n` takes the database from
 /// version `n - 1` to version `n`.
-pub(crate) const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_mirror.sql")];
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_mirror.sql"),
+    include_str!("../migrations/0002_paused_organization.sql"),
+];
 
 /// The schema version this build expects.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;

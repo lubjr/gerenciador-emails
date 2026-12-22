@@ -286,6 +286,22 @@ pub(crate) fn apply_page_in(
     account: AccountId,
     page: &Page,
 ) -> Result<PageSummary, StoreError> {
+    let (folder, summary) = apply_changes_in(transaction, account, page)?;
+    transaction.execute(
+        "INSERT INTO delta_state (folder_id, cursor) VALUES (?1, ?2)
+         ON CONFLICT (folder_id) DO UPDATE SET cursor = excluded.cursor",
+        params![folder, page.cursor.as_str()],
+    )?;
+    Ok(summary)
+}
+
+/// The emails and changes of `page`, without its cursor, which the caller
+/// keeps where it belongs. Answers the folder's row and what changed.
+pub(crate) fn apply_changes_in(
+    transaction: &Transaction<'_>,
+    account: AccountId,
+    page: &Page,
+) -> Result<(i64, PageSummary), StoreError> {
     let folder = folder_row(transaction, account, page.folder)?.ok_or(StoreError::UnknownFolder)?;
     let mut summary = PageSummary::default();
     // The details were read after the delta, so they say where an email
@@ -321,12 +337,7 @@ pub(crate) fn apply_page_in(
             }
         }
     }
-    transaction.execute(
-        "INSERT INTO delta_state (folder_id, cursor) VALUES (?1, ?2)
-         ON CONFLICT (folder_id) DO UPDATE SET cursor = excluded.cursor",
-        params![folder, page.cursor.as_str()],
-    )?;
-    Ok(summary)
+    Ok((folder, summary))
 }
 
 /// Whether the database already has `id`.

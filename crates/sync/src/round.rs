@@ -32,8 +32,9 @@ pub struct RoundSummary {
     /// Followed folders the provider no longer has, such as one the person
     /// deleted. The round goes on with the others.
     pub gone: Vec<FolderRole>,
-    /// Whether the inbox was left to the first organization, which reads
-    /// and sorts it until it finishes.
+    /// Whether the inbox was left to the first organization, which was
+    /// running and reads and sorts it. A paused one leaves it to the round
+    /// for the emails that arrived since it started.
     pub inbox_left_to_first_organization: bool,
 }
 
@@ -148,11 +149,18 @@ pub async fn sync_folders<C: MailConnector>(
 ) -> Result<RoundSummary, SyncError> {
     let mut summary = RoundSummary::default();
     let first_organization_runs = first_organization::holds_the_inbox(connection, account)?;
+    // A paused first organization keeps the inbox's older emails: the inbox
+    // is read only from when it started (D29).
+    let inbox_since = first_organization::new_emails_since(connection, account)?;
     for role in FolderRole::ALL {
         if role == FolderRole::Inbox && first_organization_runs {
             summary.inbox_left_to_first_organization = true;
             continue;
         }
+        let since = match inbox_since {
+            Some(started) if role == FolderRole::Inbox => Some(started),
+            _ => since,
+        };
         let Some(folder) = mirror::folder(connection, account, role)? else {
             summary.not_set_up.push(role);
             continue;
