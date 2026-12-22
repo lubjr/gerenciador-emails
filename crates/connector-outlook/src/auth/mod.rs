@@ -10,7 +10,10 @@ mod loopback;
 mod vault;
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use keyring_core::CredentialStore;
 
 use oauth2::basic::{BasicClient, BasicRequestTokenError, BasicTokenResponse};
 use oauth2::{
@@ -247,6 +250,61 @@ impl Session {
 
 fn expiry(response: &BasicTokenResponse) -> Instant {
     Instant::now() + response.expires_in().unwrap_or_default()
+}
+
+/// The account saved by an earlier sign-in, picked up on first use.
+///
+/// While the token endpoint cannot be reached, each use tries again, so an
+/// app started without a connection signs in once it is back. A refused
+/// token is not tried again until the next use either, and the caller
+/// decides when that is.
+pub struct SavedSession {
+    config: AuthConfig,
+    store: Arc<CredentialStore>,
+    session: tokio::sync::Mutex<Option<Session>>,
+}
+
+impl SavedSession {
+    /// The account saved in `store`, not resumed yet.
+    pub fn new(config: AuthConfig, store: &Arc<CredentialStore>) -> Self {
+        Self {
+            config,
+            store: Arc::clone(store),
+            session: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    /// The account saved in the Windows Credential Manager.
+    #[cfg(windows)]
+    pub fn windows(config: AuthConfig) -> Result<Self, AuthError> {
+        let store: Arc<CredentialStore> =
+            windows_native_keyring_store::Store::new().map_err(AuthError::Vault)?;
+        Ok(Self::new(config, &store))
+    }
+
+    /// Whether a sign-in is saved at all. Without one, nothing should run.
+    pub fn is_saved(&self) -> Result<bool, AuthError> {
+        RefreshTokenVault::new(&self.store)?.is_saved()
+    }
+
+    /// A valid access token, resuming the saved account first if needed.
+    pub async fn access_token(&self) -> Result<AccessToken, AuthError> {
+        let mut session = self.session.lock().await;
+        if session.is_none() {
+            let vault = RefreshTokenVault::new(&self.store)?;
+            *session = Some(Session::resume(&self.config, vault).await?);
+        }
+        let Some(session) = session.as_mut() else {
+            return Err(AuthError::NotSignedIn);
+        };
+        session.access_token().await.cloned()
+    }
+}
+
+impl fmt::Debug for SavedSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SavedSession").finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for Session {

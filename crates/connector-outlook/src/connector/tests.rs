@@ -934,3 +934,33 @@ async fn a_folder_that_no_longer_exists_is_not_found() {
 
     assert_eq!(result, Err(ConnectorError::NotFound));
 }
+
+#[tokio::test]
+async fn the_account_id_is_read_without_the_address() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me"))
+        .and(query_param("$select", "id"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "account-1" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let id = connector(&server).account_id().await.unwrap();
+
+    assert_eq!(id, "account-1");
+}
+
+#[tokio::test]
+async fn an_account_without_an_id_is_an_unexpected_answer() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1.0/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let result = connector(&server).account_id().await;
+
+    assert!(matches!(result, Err(ConnectorError::Unexpected(_))));
+}
