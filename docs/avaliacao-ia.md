@@ -13,6 +13,8 @@ Todo endereço, link e domínio de cabeçalho termina em `.example`, que nunca a
 
 O começo do texto de um e-mail completo é o texto puro do corpo, lido como o app lê (`triador_core::facts`): sem scripts, estilos e comentários.
 
+Para um e-mail completo, a IA recebe o mesmo que no app (M3-10): o nome e o endereço do remetente, o domínio, o resultado do SPF e do DKIM, o assunto e um trecho de até 1.500 caracteres do texto, sem a assinatura, sem o histórico citado (linhas com `>`, "Em ... escreveu:", "On ... wrote:", "Original Message") e com os números de 6 dígitos ou mais trocados por `[número]`. Um caso curto vai só com remetente, assunto e começo do texto.
+
 ## Antes de rodar (uma vez, no projeto `triador-teste`)
 
 1. APIs ligadas: Vertex AI (`aiplatform.googleapis.com`), IAM Credentials (`iamcredentials.googleapis.com`) e Security Token Service (`sts.googleapis.com`). Sem as duas últimas, a autenticação do job falha.

@@ -7,9 +7,11 @@
 mod auth;
 pub(crate) mod domain;
 mod html;
+mod snippet;
 mod style;
 
 pub use auth::{Authentication, Check, Status};
+pub use snippet::{MASK, SNIPPET_LIMIT};
 
 use crate::sensitive::Sensitive;
 
@@ -131,6 +133,13 @@ impl EmailFacts {
             list_unsubscribe: Sensitive::new(parts.list_unsubscribe.map(str::to_owned)),
             precedence: Sensitive::new(parts.precedence.map(str::to_owned)),
         }
+    }
+
+    /// The piece of the text that goes to the AI: without the signature or
+    /// the quoted history, long numbers masked, at most [`SNIPPET_LIMIT`]
+    /// characters (Arq 7.4, RN08).
+    pub fn snippet(&self) -> String {
+        snippet::snippet(self.text.expose())
     }
 
     /// Facts given piece by piece, for tests.

@@ -65,8 +65,13 @@ impl std::fmt::Display for Stopped {
 
 impl std::error::Error for Stopped {}
 
-/// The classifier's input for a case.
+/// The classifier's input for a case: a full email's facts, with its
+/// domain, SPF, DKIM and snippet (M3-10), or a short case's sender,
+/// subject and preview.
 pub fn input(case: &Case) -> Input {
+    if let Some(facts) = case.facts() {
+        return Input::from_facts(&facts);
+    }
     Input::new(
         case.sender.as_str(),
         case.subject.as_str(),

@@ -11,13 +11,14 @@ pub mod triage;
 #[cfg(test)]
 mod tests {
     /// Every source file of the crate, so the test below sees new ones too.
-    const SOURCES: [(&str, &str); 18] = [
+    const SOURCES: [(&str, &str); 19] = [
         ("lib.rs", include_str!("lib.rs")),
         ("category.rs", include_str!("category.rs")),
         ("facts.rs", include_str!("facts.rs")),
         ("facts/auth.rs", include_str!("facts/auth.rs")),
         ("facts/domain.rs", include_str!("facts/domain.rs")),
         ("facts/html.rs", include_str!("facts/html.rs")),
+        ("facts/snippet.rs", include_str!("facts/snippet.rs")),
         ("facts/style.rs", include_str!("facts/style.rs")),
         ("sensitive.rs", include_str!("sensitive.rs")),
         ("triage.rs", include_str!("triage.rs")),
