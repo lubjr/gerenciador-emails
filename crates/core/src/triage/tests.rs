@@ -347,3 +347,14 @@ fn only_the_protected_layer_marks_a_code() {
     let unclear = decide_with_ai(AiAnswer::Unusable, &[], Cutoffs::default());
     assert!(!unclear.code);
 }
+
+#[test]
+fn a_layer_reads_back_from_its_code() {
+    for layer in Layer::BEFORE_AI
+        .into_iter()
+        .chain([Layer::Ai, Layer::CostCap])
+    {
+        assert_eq!(Layer::from_code(layer.code()), Some(layer));
+    }
+    assert_eq!(Layer::from_code("filtro"), None);
+}

@@ -94,6 +94,7 @@ fn an_empty_database_reaches_the_latest_version() {
         "email_search",
         "sender_lists",
         "local_rules",
+        "classifications",
     ] {
         let count: i64 = connection
             .query_row(
@@ -296,6 +297,48 @@ fn emails_mirrored_before_precedence_keep_their_rows() {
     assert_eq!(found(&connection, "oferta"), [id]);
 }
 
+#[test]
+fn emails_in_the_inbox_before_the_triage_wait_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut connection = open(&dir.path().join("db"), Some(&key())).unwrap();
+    apply(&mut connection, &MIGRATIONS[..5]).unwrap();
+    let in_inbox = an_email(&connection, "Banco", "Fatura de teste");
+    let outside = an_email(&connection, "Loja", "Oferta de teste");
+    connection
+        .execute(
+            "UPDATE emails SET outside_tracked = 1 WHERE id = ?1",
+            [outside],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO folders (id, account_id, role, provider_id)
+             VALUES (2, 1, 'promotions', 'outra-pasta-inventada')",
+            [],
+        )
+        .unwrap();
+    let moved = an_email(&connection, "Clube", "Aviso de teste");
+    connection
+        .execute(
+            "UPDATE emails SET shown_folder_id = 2 WHERE id = ?1",
+            [moved],
+        )
+        .unwrap();
+
+    apply(&mut connection, MIGRATIONS).unwrap();
+
+    let triage = |id: i64| -> Option<String> {
+        connection
+            .query_row("SELECT triage FROM emails WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(triage(in_inbox).as_deref(), Some("pending"));
+    assert_eq!(triage(outside), None);
+    assert_eq!(triage(moved), None);
+}
+
 /// A migration on `main` is never edited. If this fails, put the change in
 /// a new migration and restore the old file.
 #[test]
@@ -309,12 +352,13 @@ fn released_migrations_are_never_edited() {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             })
     }
-    let released: [u64; 5] = [
+    let released: [u64; 6] = [
         RELEASED_0001,
         RELEASED_0002,
         RELEASED_0003,
         RELEASED_0004,
         RELEASED_0005,
+        RELEASED_0006,
     ];
     for (index, expected) in released.iter().enumerate() {
         assert_eq!(
@@ -331,3 +375,4 @@ const RELEASED_0002: u64 = 2733855267720379748;
 const RELEASED_0004: u64 = 15262463622335479924;
 const RELEASED_0003: u64 = 15332023379633679519;
 const RELEASED_0005: u64 = 13198990291472845768;
+const RELEASED_0006: u64 = 3012944497090059932;

@@ -527,6 +527,9 @@ fn insert_email(
         Some(folder) => (folder, false),
         None => (page_folder, true),
     };
+    // Only an email that arrives in the inbox waits for the triage (M3-12).
+    let inbox = folder_row(transaction, account, FolderRole::Inbox)?;
+    let triage = (!outside && inbox == Some(folder)).then_some("pending");
     let (sender_name, sender_address) = match message.from.expose() {
         Some(sender) => (sender.name.as_str(), sender.address.as_str()),
         None => ("", ""),
@@ -542,8 +545,9 @@ fn insert_email(
         .query_row(
             "INSERT INTO emails (account_id, provider_id, outlook_folder_id, shown_folder_id,
                  received_at, sender_name, sender_address, subject, size, has_attachments,
-                 web_link, list_unsubscribe, precedence, authentication_results, outside_tracked)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 web_link, list_unsubscribe, precedence, authentication_results, outside_tracked,
+                 triage)
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (account_id, provider_id) DO NOTHING
              RETURNING id",
             params![
@@ -561,6 +565,7 @@ fn insert_email(
                 message.precedence.expose().as_deref(),
                 authentication_results,
                 outside,
+                triage,
             ],
             |row| row.get(0),
         )

@@ -5,6 +5,7 @@
 //! credential vault.
 
 mod cipher;
+pub mod classifications;
 pub mod first_organization;
 pub mod lists;
 pub mod local_rules;
