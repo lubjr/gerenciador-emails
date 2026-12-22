@@ -89,6 +89,9 @@ pub enum StoreError {
     /// A value for a sender list that is neither an address nor a domain,
     /// or a stored list entry the app cannot read.
     BadListValue,
+    /// A public email domain such as `gmail.com` put on a sender list: only
+    /// its addresses can go there.
+    PublicDomainOnList,
     /// Any other SQLite failure.
     Sqlite(rusqlite::Error),
 }
@@ -113,6 +116,9 @@ impl fmt::Display for StoreError {
             Self::BadHeaders => f.write_str("a message's headers could not be kept"),
             Self::UnknownEmail => f.write_str("the email is not in a folder the app shows"),
             Self::BadListValue => f.write_str("a sender list value is not an address or a domain"),
+            Self::PublicDomainOnList => {
+                f.write_str("a public email domain goes on a sender list only as an address")
+            }
             Self::Sqlite(error) => write!(f, "database error: {error}"),
         }
     }
@@ -135,7 +141,8 @@ impl std::error::Error for StoreError {
             | Self::BadSize
             | Self::BadHeaders
             | Self::UnknownEmail
-            | Self::BadListValue => None,
+            | Self::BadListValue
+            | Self::PublicDomainOnList => None,
             Self::Random(_) => None,
         }
     }

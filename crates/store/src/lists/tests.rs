@@ -169,3 +169,36 @@ fn each_account_has_its_own_lists() {
     .unwrap();
     assert!(list_entries(&db.connection, other).unwrap().is_empty());
 }
+
+#[test]
+fn rf08_a_public_email_domain_is_refused_but_its_addresses_are_not() {
+    let db = db();
+    for public in ["gmail.com", "Hotmail.com", "uol.com.br"] {
+        let error = add_to_list(
+            &db.connection,
+            db.account,
+            public,
+            List::AlwaysImportant,
+            Origin::User,
+            at(0),
+        );
+        assert!(
+            matches!(error, Err(StoreError::PublicDomainOnList)),
+            "{public}"
+        );
+    }
+    add_to_list(
+        &db.connection,
+        db.account,
+        "amiga@gmail.com",
+        List::AlwaysImportant,
+        Origin::User,
+        at(0),
+    )
+    .unwrap();
+    let entries = list_entries(&db.connection, db.account).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].value, "amiga@gmail.com");
+    let lists = sender_lists(&db.connection, db.account).unwrap();
+    assert_eq!(lists.list_of("outra.pessoa@gmail.com"), None);
+}

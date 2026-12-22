@@ -176,3 +176,31 @@ fn the_lists_feed_the_known_senders() {
         "a domain of the list is known"
     );
 }
+
+#[test]
+fn rf08_a_public_email_domain_goes_on_a_list_only_as_an_address() {
+    let mut lists = SenderLists::new();
+    for public in [
+        "gmail.com",
+        "Outlook.com",
+        "uol.com.br",
+        "bol.com.br",
+        "mail.yahoo.com",
+    ] {
+        assert!(!lists.add(public, List::AlwaysImportant), "{public}");
+        assert_eq!(
+            checked(public),
+            Err(ListValueError::PublicDomain),
+            "{public}"
+        );
+    }
+    assert!(lists.add("amiga@gmail.com", List::AlwaysImportant));
+    assert_eq!(
+        lists.list_of("amiga@gmail.com"),
+        Some(List::AlwaysImportant)
+    );
+    assert_eq!(lists.list_of("outra.pessoa@gmail.com"), None);
+    assert_eq!(checked("nao e nada"), Err(ListValueError::Invalid));
+    assert!(!is_public_domain("gmailcom.example"));
+    assert!(!is_public_domain("bancoaurora.example"));
+}
