@@ -87,6 +87,18 @@ Uma regra local é o endereço do remetente, um padrão de assunto e a categoria
 
 Quem escreve as regras é o M6, com os pesos da Arq 6.4. No M3 a tabela fica vazia e os testes põem as regras à mão.
 
+## Camada 6: o que vai para a IA
+
+A IA recebe o remetente (nome e endereço), o domínio do remetente, o resultado do SPF e do DKIM (aprovado, reprovado ou sem resultado), o assunto, um trecho do texto e os sinais das camadas 1 a 5, como frases do app (Arq 7.4).
+
+O trecho tem até 1.500 caracteres e sai do texto puro, sem:
+
+- a assinatura: a partir de `--`, "Enviado do meu...", "Sent from my..." ou de um fecho sozinho na linha depois do texto, como "Atenciosamente" ou "Abraços";
+- o histórico citado: linhas com `>`, e tudo a partir de "Em ... escreveu:", "On ... wrote:", "Original Message" ou "Mensagem original";
+- números longos: 6 dígitos ou mais, mesmo separados por ponto, traço ou espaço (CPF, CNPJ, cartão, conta, telefone, código), viram `[número]`.
+
+O motivo que a IA devolve é mostrado como texto puro, nunca como HTML.
+
 ## Regras sobre a resposta da IA
 
 | A IA disse | Vai para | Quando |

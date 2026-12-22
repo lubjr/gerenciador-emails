@@ -5,19 +5,25 @@ use std::future::Future;
 use std::time::Duration;
 
 pub use triador_core::category::{Category, EmailKind};
+pub use triador_core::facts::Status;
+use triador_core::facts::{EmailFacts, SNIPPET_LIMIT};
 use triador_core::sensitive::Sensitive;
 use triador_core::triage::AiAnswer;
 
 /// How many characters of the text go to the classifier, at most (Arq 7.4).
-pub const BODY_LIMIT: usize = 1500;
+pub const BODY_LIMIT: usize = SNIPPET_LIMIT;
 
-/// What goes to the classifier for one email: sender, subject, the start
-/// of the text and the signals of the earlier layers (Arq 6.1, layer 6).
+/// What goes to the classifier for one email: sender, the sender's domain,
+/// SPF and DKIM, subject, the start of the text and the signals of the
+/// earlier layers (Arq 6.1, layer 6; Arq 7.4).
 ///
 /// Every piece of mail text is [`Sensitive`], so it never reaches a log.
 #[derive(Debug, Clone)]
 pub struct Input {
     sender: Sensitive<String>,
+    domain: Sensitive<String>,
+    spf: Status,
+    dkim: Status,
     subject: Sensitive<String>,
     body: Sensitive<String>,
     signals: Vec<String>,
@@ -32,10 +38,48 @@ impl Input {
         };
         Self {
             sender: Sensitive::new(sender.into()),
+            domain: Sensitive::new(String::new()),
+            spf: Status::Absent,
+            dkim: Status::Absent,
             subject: Sensitive::new(subject.into()),
             body: Sensitive::new(body.to_owned()),
             signals: Vec::new(),
         }
+    }
+
+    /// The input for an email read into facts: the sender's name and
+    /// address, the domain, SPF and DKIM, the subject and the snippet of
+    /// the text, without the signature, the quoted history or long numbers
+    /// (M3-10).
+    pub fn from_facts(facts: &EmailFacts) -> Self {
+        let name = facts.sender_name.expose();
+        let address = facts.sender_address.expose();
+        let sender = if name.is_empty() {
+            address.clone()
+        } else {
+            format!("{name} <{address}>")
+        };
+        Self::new(sender, facts.subject.expose().as_str(), &facts.snippet())
+            .with_sender_domain(facts.domain.expose().as_str())
+            .with_authentication(
+                facts.authentication.spf.status,
+                facts.authentication.dkim.status,
+            )
+    }
+
+    /// The sender's domain.
+    #[must_use]
+    pub fn with_sender_domain(mut self, domain: impl Into<String>) -> Self {
+        self.domain = Sensitive::new(domain.into());
+        self
+    }
+
+    /// The results of SPF and DKIM.
+    #[must_use]
+    pub const fn with_authentication(mut self, spf: Status, dkim: Status) -> Self {
+        self.spf = spf;
+        self.dkim = dkim;
+        self
     }
 
     /// Adds the signals computed by the earlier layers. Each one is a short
@@ -50,6 +94,21 @@ impl Input {
     /// The sender.
     pub const fn sender(&self) -> &Sensitive<String> {
         &self.sender
+    }
+
+    /// The sender's domain, empty when it is not known.
+    pub const fn sender_domain(&self) -> &Sensitive<String> {
+        &self.domain
+    }
+
+    /// The result of SPF.
+    pub const fn spf(&self) -> Status {
+        self.spf
+    }
+
+    /// The result of DKIM.
+    pub const fn dkim(&self) -> Status {
+        self.dkim
     }
 
     /// The subject.

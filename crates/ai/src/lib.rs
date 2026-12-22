@@ -12,5 +12,5 @@ pub mod gemini;
 
 pub use classifier::{
     BODY_LIMIT, Category, Classification, Classifier, ClassifyError, EmailKind, Fallback, Input,
-    TokenUsage,
+    Status, TokenUsage,
 };

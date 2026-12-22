@@ -51,6 +51,19 @@ async fn every_case_is_classified_with_its_own_data() {
     assert!(first.signals().is_empty(), "the AI layer runs alone");
 }
 
+#[test]
+fn a_full_email_goes_with_its_domain_authentication_and_snippet() {
+    use triador_ai::Status;
+    let cases = cases();
+    let bill = cases.iter().find(|c| c.id == "golpe-boleto-spf").unwrap();
+    let sent = input(bill);
+    assert_eq!(sent.sender_domain().expose(), "bancoaurora.example");
+    assert_eq!(sent.spf(), Status::Fail);
+    assert!(!sent.body().expose().contains("Atenciosamente"));
+    let short = cases.iter().find(|c| c.email.is_none()).unwrap();
+    assert_eq!(input(short).spf(), Status::Absent);
+}
+
 #[tokio::test]
 async fn a_full_quota_is_tried_again() {
     let failures = Arc::new(AtomicUsize::new(2));

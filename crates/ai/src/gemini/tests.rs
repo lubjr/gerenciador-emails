@@ -7,6 +7,7 @@ use wiremock::matchers::{header, header_exists, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
+use crate::BODY_LIMIT;
 
 const PATH: &str = "/v1/projects/triador-teste/locations/southamerica-east1/publishers/google/models/gemini-3.5-flash-lite:generateContent";
 const KEY: &str = "chave-inventada-de-teste";
@@ -122,6 +123,105 @@ async fn the_request_asks_for_the_schema_without_search_or_cache() {
     assert_eq!(email["assunto"], SUBJECT);
     assert_eq!(email["inicio_do_texto"], BODY);
     assert_eq!(email["sinais"], json!(["fala de cobrança"]));
+    assert_eq!(email["dominio_do_remetente"], "");
+    assert_eq!(
+        email["autenticacao"],
+        json!({ "spf": "sem resultado", "dkim": "sem resultado" })
+    );
+}
+
+/// A full email: a quoted reply, a signature and long numbers, from a
+/// domain that failed SPF and passed DKIM.
+fn full_facts() -> triador_core::facts::EmailFacts {
+    use triador_core::facts::{EmailFacts, Status as Check};
+    EmailFacts::builder()
+        .sender(
+            "Provedora Inventada",
+            "cobranca@provedora-inventada.example",
+        )
+        .subject(SUBJECT)
+        .text(
+            "Sua fatura de R$ 89,90 vence amanhã.\n\
+             Pague com o código de barras 23793.38128 60000.000003 00000.000400.\n\
+             CPF do titular: 123.456.789-09\n\
+             Atenciosamente,\n\
+             Equipe Provedora\n\
+             (11) 98765-4321\n\
+             Em seg., 5 de jan. de 2027, Cliente escreveu:\n\
+             > Quando vence a minha fatura?",
+        )
+        .spf(Check::Fail, "provedora-inventada.example")
+        .dkim(Check::Pass, "provedora-inventada.example")
+        .build()
+}
+
+#[tokio::test]
+async fn m3_10_the_ai_gets_the_domain_and_authentication_and_only_the_snippet() {
+    let server = answering(vertex(&valid_answer(), "STOP")).await;
+    let input = Input::from_facts(&full_facts()).with_signals(["fala de cobrança"]);
+    classifier(&server, api_key())
+        .await
+        .classify(&input)
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let email = sent_email(&requests[0]);
+    assert_eq!(
+        email["remetente"],
+        "Provedora Inventada <cobranca@provedora-inventada.example>"
+    );
+    assert_eq!(email["dominio_do_remetente"], "provedora-inventada.example");
+    assert_eq!(
+        email["autenticacao"],
+        json!({ "spf": "reprovado", "dkim": "aprovado" })
+    );
+    assert_eq!(email["sinais"], json!(["fala de cobrança"]));
+    let text = email["inicio_do_texto"].as_str().unwrap();
+    assert!(text.chars().count() <= BODY_LIMIT);
+    assert!(
+        text.contains("Sua fatura de R$ 89,90 vence amanhã."),
+        "{text}"
+    );
+    assert!(text.contains("[número]"), "{text}");
+    for left_out in [
+        "123.456.789-09",
+        "23793",
+        "98765",
+        "Equipe Provedora",
+        "Atenciosamente",
+        "escreveu",
+        "Quando vence",
+    ] {
+        assert!(!text.contains(left_out), "{left_out} was sent: {text}");
+    }
+    let body = String::from_utf8(requests[0].body.clone()).unwrap();
+    assert!(body.contains("dominio_do_remetente"));
+    assert!(!body.contains("123.456.789-09"));
+}
+
+#[tokio::test]
+async fn m3_10_a_long_snippet_is_cut_after_masking() {
+    use triador_core::facts::EmailFacts;
+    let server = answering(vertex(&valid_answer(), "STOP")).await;
+    let facts = EmailFacts::builder()
+        .sender("", SENDER)
+        .subject(SUBJECT)
+        .text(&format!("{} conta 12345678", "a ".repeat(1000)))
+        .build();
+    let input = Input::from_facts(&facts);
+    assert_eq!(input.sender().expose(), SENDER);
+    classifier(&server, api_key())
+        .await
+        .classify(&input)
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let text = sent_email(&requests[0])["inicio_do_texto"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(text.chars().count(), BODY_LIMIT);
+    assert!(!text.contains("1234"));
 }
 
 #[tokio::test]
@@ -407,8 +507,9 @@ async fn nothing_sent_or_received_reaches_the_log() {
         .await;
     let classifier = classifier(&server, api_key()).await;
     let first = classifier.classify(&input()).await.unwrap();
-    let second = classifier.classify(&input()).await.unwrap();
-    tracing::info!(?first, ?second, ?classifier, "end of test");
+    let full = Input::from_facts(&full_facts());
+    let second = classifier.classify(&full).await.unwrap();
+    tracing::info!(?first, ?second, ?classifier, ?full, "end of test");
 
     let log = captured.text();
     assert!(log.contains("classified by the AI"), "{log}");
@@ -421,6 +522,10 @@ async fn nothing_sent_or_received_reaches_the_log() {
         KEY,
         "não é JSON",
         "fala de cobrança",
+        "provedora-inventada",
+        "Provedora Inventada",
+        "vence amanhã",
+        "[número]",
     ] {
         assert!(!log.contains(secret), "{secret} reached the log:\n{log}");
     }
