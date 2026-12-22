@@ -202,8 +202,14 @@ async fn the_state_counts_rounds_done_and_stopped() {
 #[tokio::test(start_paused = true)]
 async fn the_state_adds_up_the_details_that_failed() {
     let script = vec![
-        Ok(RoundReport { failed_details: 2 }),
-        Ok(RoundReport { failed_details: 1 }),
+        Ok(RoundReport {
+            failed_details: 2,
+            ..RoundReport::default()
+        }),
+        Ok(RoundReport {
+            failed_details: 1,
+            ..RoundReport::default()
+        }),
     ];
     let run = start(true, script, Duration::ZERO);
 
@@ -238,20 +244,43 @@ async fn the_app_clock_reads_the_system_time_even_when_the_runtime_is_paused() {
 }
 
 mod mail_round {
-    use triador_connector_api::MessageDetails;
+    use triador_ai::{Category, Classification, ClassifyError, EmailKind, Input, TokenUsage};
     use triador_store::mirror::{self, FolderRole};
     use triador_store::{DatabaseKey, migrate, open};
 
     use super::*;
     use crate::fake_mailbox::{FakeMailbox, invented_email};
+    use crate::triage::TriageSettings;
 
-    /// Sends every email whose ID ends in an even digit to Vale uma olhada.
+    /// An AI that sends every email whose ID ends in an even digit to Vale
+    /// uma olhada, and the others to Importante.
     struct EvenToLook;
 
-    impl Triage for EvenToLook {
-        async fn place(&self, email: &MessageDetails) -> Option<FolderRole> {
-            let last = email.id.as_str().chars().last()?.to_digit(10)?;
-            (last % 2 == 0).then_some(FolderRole::Look)
+    impl Classifier for EvenToLook {
+        fn model(&self) -> &str {
+            "par-para-olhar"
+        }
+
+        async fn classify(&self, input: &Input) -> Result<Classification, ClassifyError> {
+            let even = input
+                .subject()
+                .expose()
+                .chars()
+                .last()
+                .and_then(|last| last.to_digit(10))
+                .is_some_and(|last| last % 2 == 0);
+            Ok(Classification {
+                category: if even {
+                    Category::ValeUmaOlhada
+                } else {
+                    Category::Importante
+                },
+                confidence: 0.9,
+                reason: "Motivo inventado".into(),
+                kind: EmailKind::Outro,
+                fallback: None,
+                usage: TokenUsage::default(),
+            })
         }
     }
 
@@ -273,7 +302,7 @@ mod mail_round {
         }
         let mut round = MailRound {
             connector: mailbox,
-            triage: EvenToLook,
+            triage: Triage::new(EvenToLook, clock, TriageSettings::default()),
             clock,
             connection,
             account,

@@ -259,12 +259,30 @@ impl std::error::Error for ClassifyError {}
 /// Classifies one email. Implemented by the Gemini provider and by the fake
 /// one used in tests and in CI.
 pub trait Classifier {
+    /// The model that answers, kept with each classification (RF31).
+    fn model(&self) -> &str;
+
     /// Classifies the email. An answer that can't be used becomes
     /// [`Classification::look_later`], never an error.
     fn classify(
         &self,
         input: &Input,
     ) -> impl Future<Output = Result<Classification, ClassifyError>> + Send;
+}
+
+/// A borrowed classifier classifies like the one it borrows, so a caller
+/// can keep it and still lend it out.
+impl<C: Classifier + Sync> Classifier for &C {
+    fn model(&self) -> &str {
+        (**self).model()
+    }
+
+    fn classify(
+        &self,
+        input: &Input,
+    ) -> impl Future<Output = Result<Classification, ClassifyError>> + Send {
+        (**self).classify(input)
+    }
 }
 
 #[cfg(test)]

@@ -4155,6 +4155,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "triador-ai",
  "triador-connector-api",
  "triador-connector-outlook",
  "triador-core",
@@ -4235,11 +4236,13 @@ name = "triador-sync"
 version = "0.2.0"
 dependencies = [
  "dirs",
+ "futures-util",
  "keyring-core",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "triador-ai",
  "triador-connector-api",
  "triador-connector-outlook",
  "triador-core",

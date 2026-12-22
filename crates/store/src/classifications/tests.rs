@@ -605,3 +605,53 @@ fn every_category_has_its_folder() {
         Some(FolderRole::Dangerous)
     );
 }
+
+#[test]
+fn the_triage_reads_back_what_it_needs() {
+    let mut mailbox = mailbox();
+    let account = mailbox.account;
+    let mut signed = email_in("a", FolderRole::Inbox, 10);
+    signed.authentication_results = Sensitive::new(vec![
+        "spf=pass smtp.mailfrom=exemplo.example; dkim=pass".into(),
+    ]);
+    let page = page_of(
+        FolderRole::Inbox,
+        vec![signed, email_in("b", FolderRole::Inbox, 11)],
+        "c1",
+    );
+    save_page(
+        &mut mailbox.connection,
+        account,
+        &page,
+        &[by_layer("a", Category::Importante)],
+        at(13),
+    )
+    .unwrap();
+
+    let stored = stored_emails(&mailbox.connection, account, &[id("b"), id("nao-existe")]).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].id, id("b"));
+    assert_eq!(stored[0].body.expose(), "Corpo inventado");
+    assert!(!format!("{:?}", stored[0]).contains("Corpo inventado"));
+
+    let senders = important_senders(&mailbox.connection, account).unwrap();
+    assert_eq!(senders.len(), 1);
+    assert_eq!(senders[0].address.expose(), "loja@exemplo.example");
+    assert_eq!(senders[0].authentication_results.expose().len(), 1);
+
+    assert_eq!(
+        waiting(&mailbox.connection, account).unwrap(),
+        Waiting {
+            pending: 1,
+            stopped: 0
+        }
+    );
+    stop_pending(&mailbox.connection, account).unwrap();
+    assert_eq!(
+        waiting(&mailbox.connection, account).unwrap(),
+        Waiting {
+            pending: 0,
+            stopped: 1
+        }
+    );
+}

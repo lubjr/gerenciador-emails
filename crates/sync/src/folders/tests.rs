@@ -118,9 +118,11 @@ fn a_folder_the_person_deleted_is_made_again() {
     setup.mailbox.deliver(invented_email("m1", &old, at));
     block_on(sync_folders(
         &setup.mailbox,
+        &crate::triage::untouched(),
         &mut setup.connection,
         setup.account,
         None,
+        triador_connector_api::OffsetDateTime::UNIX_EPOCH,
     ))
     .unwrap();
 
@@ -194,9 +196,11 @@ fn after_preparing_every_folder_is_followed() {
 
     let summary = block_on(sync_folders(
         &setup.mailbox,
+        &crate::triage::untouched(),
         &mut setup.connection,
         setup.account,
         None,
+        triador_connector_api::OffsetDateTime::UNIX_EPOCH,
     ))
     .unwrap();
 

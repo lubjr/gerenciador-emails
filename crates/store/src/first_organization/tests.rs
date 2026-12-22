@@ -1,13 +1,16 @@
 //! The first organization's progress on an encrypted test database with
 //! invented emails.
 
-use triador_connector_api::{Body, DeltaCursor, FolderId, MessageDetails, Sender};
+use triador_connector_api::{Body, DeltaCursor, FolderId, MessageDetails, MessageId, Sender};
+use triador_core::category::{Category, EmailKind};
 use triador_core::sensitive::Sensitive;
+use triador_core::triage::{Decision, Layer};
 
 use super::*;
 use crate::cipher::{DatabaseKey, open};
+use crate::classifications::Classified;
 use crate::migrations::migrate;
-use crate::mirror::{count_by_folder, ensure_account, save_folder};
+use crate::mirror::{FolderRole, count_by_folder, ensure_account, save_folder};
 use crate::queue::pending_count;
 
 struct Mailbox {
@@ -67,6 +70,22 @@ fn email(id: &str) -> MessageDetails {
     }
 }
 
+/// A decision of a layer before the AI about `id`.
+fn sorted(id: &str, category: Category) -> Classified {
+    Classified {
+        email: MessageId::new(id),
+        decision: Decision {
+            category,
+            layer: Layer::Lists,
+            confidence: None,
+            reason: "Lista".to_owned(),
+            kind: EmailKind::Outro,
+            code: false,
+        },
+        ai: None,
+    }
+}
+
 fn page(ids: &[&str], cursor: &str) -> Page {
     Page {
         folder: FolderRole::Inbox,
@@ -94,16 +113,17 @@ fn a_page_goes_in_with_its_moves_and_the_progress() {
     let mut mailbox = mailbox();
     start(&mailbox.connection, mailbox.account, at(1), at(20), 3).unwrap();
 
-    let summary = save_page(
+    let (summary, recorded) = save_page(
         &mut mailbox.connection,
         mailbox.account,
         &page(&["m1", "m2", "m3"], "inbox-1"),
-        &[(MessageId::new("m2"), FolderRole::Promotions)],
+        &[sorted("m2", Category::PromocoesEAvisos)],
         at(20),
     )
     .unwrap();
 
     assert_eq!(summary.added, 3);
+    assert_eq!((recorded.kept, recorded.moves), (1, 1));
     let progress = progress(&mailbox.connection, mailbox.account)
         .unwrap()
         .unwrap();
@@ -126,7 +146,7 @@ fn a_failed_page_keeps_neither_its_moves_nor_its_progress() {
         &mut mailbox.connection,
         mailbox.account,
         &page(&["m1"], "inbox-1"),
-        &[(MessageId::new("not-on-the-page"), FolderRole::Look)],
+        &[sorted("not-on-the-page", Category::ValeUmaOlhada)],
         at(20),
     );
 

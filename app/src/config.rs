@@ -11,21 +11,28 @@
 //!   "outlook": { "client_id": "..." },
 //!   "folders": { "look": "Vale uma olhada", "promotions": "Promoções e avisos", "dangerous": "Perigosos" },
 //!   "first_organization_days": 30,
-//!   "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 }
+//!   "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 },
+//!   "ai": { "project_id": "...", "region": "us", "model": "gemini-3.5-flash-lite" },
+//!   "triage": { "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 } }
 //! }
 //! ```
 //!
-//! Only `outlook` is required.
+//! Only `outlook` is required. Without `ai`, or without the Vertex key in
+//! the vault, only layers 1 to 5 of the triage decide and the rest waits
+//! in the inbox (M3-13).
 
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
+use triador_ai::config::GeminiConfig;
 use triador_connector_outlook::auth::AuthConfig;
+use triador_core::triage::Cutoffs;
 use triador_sync::first_organization::DEFAULT_DAYS;
 use triador_sync::folders::FolderNames;
 use triador_sync::schedule::Rhythm;
+use triador_sync::triage::TriageSettings;
 
 /// The file's name in the configuration folder.
 pub const FILE_NAME: &str = "config.json";
@@ -45,6 +52,35 @@ pub struct AppConfig {
     /// How often rounds run.
     #[serde(default)]
     pub rhythm: RhythmSeconds,
+    /// The AI's project, region and model. The key is in the vault.
+    #[serde(default)]
+    pub ai: Option<GeminiConfig>,
+    /// How the triage calls the AI.
+    #[serde(default)]
+    pub triage: TriageValues,
+}
+
+/// How the triage calls the AI, as written in the file.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriageValues {
+    #[serde(default = "default_calls")]
+    ai_calls_at_once: usize,
+    #[serde(default)]
+    cutoffs: Cutoffs,
+}
+
+impl Default for TriageValues {
+    fn default() -> Self {
+        Self {
+            ai_calls_at_once: default_calls(),
+            cutoffs: Cutoffs::default(),
+        }
+    }
+}
+
+fn default_calls() -> usize {
+    TriageSettings::default().concurrency
 }
 
 /// The app folders' names, as written in the file.
@@ -149,6 +185,13 @@ impl AppConfig {
         {
             return Err(ConfigError::Invalid("a sync interval is zero".into()));
         }
+        if config.triage.ai_calls_at_once == 0 {
+            return Err(ConfigError::Invalid("the triage makes no AI call".into()));
+        }
+        if let Some(ai) = &config.ai {
+            GeminiConfig::new(ai.project_id.clone(), ai.region, ai.model)
+                .map_err(|_| ConfigError::Invalid("the AI project ID is not valid".into()))?;
+        }
         Ok(config)
     }
 
@@ -158,6 +201,15 @@ impl AppConfig {
             look: self.folders.look.clone(),
             promotions: self.folders.promotions.clone(),
             dangerous: self.folders.dangerous.clone(),
+        }
+    }
+
+    /// How the triage calls the AI.
+    pub fn triage_settings(&self) -> TriageSettings {
+        TriageSettings {
+            concurrency: self.triage.ai_calls_at_once,
+            cutoffs: self.triage.cutoffs,
+            ..TriageSettings::default()
         }
     }
 
@@ -182,6 +234,8 @@ mod tests {
         assert_eq!(config.folder_names(), FolderNames::default());
         assert_eq!(config.first_organization_days, 30);
         assert_eq!(config.rhythm(), Rhythm::default());
+        assert_eq!(config.ai, None);
+        assert_eq!(config.triage_settings(), TriageSettings::default());
     }
 
     #[test]
@@ -191,12 +245,19 @@ mod tests {
                 "outlook": { "client_id": "abc" },
                 "folders": { "look": "Olhar", "promotions": "Ofertas", "dangerous": "Suspeitos" },
                 "first_organization_days": 15,
-                "rhythm": { "window_open_seconds": 30, "window_closed_seconds": 600, "first_retry_seconds": 2 }
+                "rhythm": { "window_open_seconds": 30, "window_closed_seconds": 600, "first_retry_seconds": 2 },
+                "ai": { "project_id": "projeto-inventado", "region": "global", "model": "gemini-3.5-flash-lite" },
+                "triage": { "ai_calls_at_once": 2, "cutoffs": { "promotions": 0.9 } }
             }"#,
         )
         .unwrap();
 
         assert_eq!(config.folder_names().promotions, "Ofertas");
+        assert_eq!(config.ai.as_ref().unwrap().project_id, "projeto-inventado");
+        let triage = config.triage_settings();
+        assert_eq!(triage.concurrency, 2);
+        assert_eq!(triage.cutoffs.promotions(), 0.9);
+        assert_eq!(triage.cutoffs.danger(), 0.85);
         assert_eq!(config.first_organization_days, 15);
         assert_eq!(config.rhythm().window_closed, Duration::from_secs(600));
     }
@@ -217,6 +278,9 @@ mod tests {
             r#"{ "outlook": { "client_id": " " } }"#,
             r#"{ "outlook": { "client_id": "abc" }, "first_organization_days": 0 }"#,
             r#"{ "outlook": { "client_id": "abc" }, "rhythm": { "window_open_seconds": 0, "window_closed_seconds": 300, "first_retry_seconds": 5 } }"#,
+            r#"{ "outlook": { "client_id": "abc" }, "triage": { "ai_calls_at_once": 0 } }"#,
+            r#"{ "outlook": { "client_id": "abc" }, "triage": { "cutoffs": { "promotions": 0.3 } } }"#,
+            r#"{ "outlook": { "client_id": "abc" }, "ai": { "project_id": "Projeto Inventado" } }"#,
         ] {
             assert!(matches!(
                 AppConfig::from_json(text),

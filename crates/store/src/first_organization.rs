@@ -2,17 +2,19 @@
 //! days are read and sorted, with progress the person can follow and a
 //! pause they control, while they keep using the mailbox (RF03, D16, D29).
 //!
-//! Each inbox page goes in with its moves and the progress in one
-//! transaction, so a crash never leaves an email read but not sorted.
+//! Each inbox page goes in with its classifications, their moves and the
+//! progress in one transaction, so a crash never leaves an email sorted
+//! without its move. An email whose triage could not finish stays pending
+//! in the inbox for the next round.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use triador_connector_api::{DeltaCursor, MessageId};
+use triador_connector_api::DeltaCursor;
 
 use crate::cipher::StoreError;
-use crate::mirror::{AccountId, FolderRole, Page, PageSummary, apply_changes_in, date_text};
-use crate::queue::enqueue_move_in;
+use crate::classifications::{Classified, Recorded, record_in};
+use crate::mirror::{AccountId, Page, PageSummary, apply_changes_in, date_text};
 
 /// Where the first organization stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,21 +205,20 @@ fn set_state(
 }
 
 /// Writes one inbox page of the first organization in a single
-/// transaction: the page, the organization's cursor, a move for each email
-/// the sorting sends elsewhere, and the progress, which grows by the emails
-/// added.
+/// transaction: the page, the organization's cursor, the classifications
+/// of its emails with the moves they call for (M3-12), and the progress,
+/// which grows by the emails added. An email of the page left out of
+/// `classified` waits in the inbox for the triage.
 pub fn save_page(
     connection: &mut Connection,
     account: AccountId,
     page: &Page,
-    moves: &[(MessageId, FolderRole)],
+    classified: &[Classified],
     now: OffsetDateTime,
-) -> Result<PageSummary, StoreError> {
+) -> Result<(PageSummary, Recorded), StoreError> {
     let transaction = connection.transaction()?;
     let (_, summary) = apply_changes_in(&transaction, account, page)?;
-    for (email, role) in moves {
-        enqueue_move_in(&transaction, account, email, *role, now)?;
-    }
+    let recorded = record_in(&transaction, account, classified, now)?;
     // The organization keeps its own cursor: the inbox's is the normal
     // sync's while the organization is paused.
     transaction.execute(
@@ -227,7 +228,7 @@ pub fn save_page(
         params![account.0, summary.added, page.cursor.as_str()],
     )?;
     transaction.commit()?;
-    Ok(summary)
+    Ok((summary, recorded))
 }
 
 #[cfg(test)]

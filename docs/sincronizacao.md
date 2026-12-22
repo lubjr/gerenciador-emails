@@ -36,8 +36,8 @@ No primeiro uso, `triador_sync::first_organization::organize` lê e organiza os 
 
 - Na primeira vez, guarda a data de início (agora menos 30 dias) e o total esperado, pela contagem do Outlook com a mesma data.
 - Lê a Caixa de Entrada por delta, a partir dessa data. E-mails mais antigos nunca são lidos.
-- Cada e-mail novo passa pela porta de triagem (`Triage`). No M2 ela deixa todos na Caixa de Entrada (`KeepInInbox`); o motor do M3 entra no lugar. O que a triagem manda para outra pasta vai para a fila de operações.
-- Cada página entra no banco junto com os movimentos dela e o progresso (feitos e total), numa transação só. Um e-mail nunca fica gravado sem ter passado pela triagem.
+- Cada e-mail novo que ainda está na Caixa de Entrada passa pela triagem (veja abaixo). O que ela manda para outra pasta vai para a fila de operações.
+- Cada página entra no banco junto com as classificações, os movimentos delas e o progresso (feitos e total), numa transação só. Um e-mail que a triagem não conseguiu terminar fica pendente na Caixa de Entrada e é tentado de novo na rodada seguinte.
 - O progresso só cresce. Se chegam mais e-mails do que o Outlook contou, o total cresce junto; ao terminar, feitos e total ficam iguais.
 - Pausar vale depois da página em andamento. Retomar segue do cursor guardado, sem duplicar nem triar de novo.
 - Queda de rede, 429 ou novo login param a organização; a próxima chamada segue da última página gravada.
@@ -45,6 +45,23 @@ No primeiro uso, `triador_sync::first_organization::organize` lê e organiza os 
 - Enquanto ela roda, a rodada deixa a Caixa de Entrada com ela.
 - Com ela pausada, a rodada lê a Caixa de Entrada só a partir de quando a organização começou, com o cursor da própria Caixa de Entrada. Os e-mails novos entram no banco, e só a arrumação dos mais antigos espera (D29). O progresso fica onde parou e o `sync_status` mostra `paused`.
 - Ao terminar, o cursor da organização passa a ser o da Caixa de Entrada. Os e-mails que entraram durante a pausa voltam como conhecidos e não entram de novo.
+
+## Triagem
+
+A triagem (`triador_sync::triage`) roda em cada rodada, na ordem:
+
+1. Os pendentes, do mais antigo para o mais novo, antes dos novos.
+2. Os e-mails da primeira organização, página a página.
+3. Os e-mails novos da Caixa de Entrada, inclusive os que chegaram com a organização pausada (D41).
+
+Para cada e-mail, ela monta os fatos com os remetentes conhecidos, as listas e as regras locais do banco, roda as camadas 1 a 5 e chama a IA só quando nenhuma decide. A classificação entra com a página e o movimento, numa transação só (M3-12). Quando a IA falha:
+
+- **Fora do ar ou 5xx:** o e-mail fica pendente, e a rodada segue sem chamar a IA de novo.
+- **429:** espera o tempo pedido (no máximo 60 s) e tenta de novo, até 3 vezes; depois fica pendente para a rodada seguinte.
+- **401, 403, ou sem chave no cofre:** fica pendente, sem tentar de novo na mesma rodada.
+- **400 ou 404:** a triagem para por configuração. Os pendentes da conta viram `stopped` e nenhuma chamada sai até a configuração mudar.
+
+São até 4 chamadas à IA ao mesmo tempo (configuração), sem o modo em lote do Vertex. Um e-mail nunca é classificado duas vezes, e uma cobrança é decidida pela camada 3, então nunca sai da Caixa de Entrada.
 
 ## Fila de operações
 
@@ -80,20 +97,23 @@ A rodada que o app roda (`MailRound`) confere as pastas, segue a primeira organi
 - **Inicialização:** com o arquivo de configuração e um login guardado no cofre, o app abre o banco e liga o agendador. Sem um dos dois, nada roda, e o log diz por quê. O login pela interface é do M7.
 - **Primeira rodada:** a primeira rodada acha a conta (o ID dela na Microsoft, nunca o endereço) e começa a primeira organização antes de ler as pastas. Sem conexão, ela espera como qualquer rodada.
 - **Janela:** abrir a janela pede uma rodada e passa para o ritmo de 1 minuto. Fechar passa para 5 minutos, sem parar o agendador.
-- **`sync_status`:** o comando devolve só números e palavras fixas para o M4: e-mails por pasta, progresso da primeira organização, movimentos pendentes, rodadas feitas e paradas, motivo da última parada, se espera login e quantos e-mails ficaram fora por falha nos detalhes.
+- **`sync_status`:** o comando devolve só números e palavras fixas para o M4: e-mails por pasta, progresso da primeira organização, movimentos pendentes, e-mails esperando a triagem e parados por configuração, rodadas feitas e paradas, motivo da última parada, se espera login e quantos e-mails ficaram fora por falha nos detalhes.
+- **IA:** com a seção `ai` na configuração e a chave do Vertex no cofre (`ApiKeyVault`), a triagem chama o Gemini. Sem uma das duas, só as camadas 1 a 5 decidem e o resto fica pendente; o log diz por quê, sem a chave.
 - **Logs:** só contagens.
 
-O arquivo de configuração é `config.json`, na pasta de configuração do app (`%APPDATA%\io.github.lubjr.triador`). Só o `client_id` é obrigatório; o resto tem padrão:
+O arquivo de configuração é `config.json`, na pasta de configuração do app (`%APPDATA%\io.github.lubjr.triador`). Só o `client_id` é obrigatório; o resto tem padrão, e sem `ai` a triagem roda só as camadas 1 a 5:
 
 ```json
 {
   "outlook": { "client_id": "<ID do app no Entra>" },
   "folders": { "look": "Vale uma olhada", "promotions": "Promoções e avisos", "dangerous": "Perigosos" },
   "first_organization_days": 30,
-  "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 }
+  "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 },
+  "ai": { "project_id": "<projeto do Google Cloud>", "region": "us", "model": "gemini-3.5-flash-lite" },
+  "triage": { "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 } }
 }
 ```
 
 ## Testes
 
-Os testes usam a caixa falsa da crate `sync`, só com e-mails inventados. Ela programa quedas de rede, 429, cursor vencido, e-mail sumido e chamadas que nunca respondem, para simular o app fechando no meio.
+Os testes usam a caixa falsa da crate `sync` e a IA falsa, só com e-mails inventados. Ela programa quedas de rede, 429, cursor vencido, e-mail sumido e chamadas que nunca respondem, para simular o app fechando no meio.

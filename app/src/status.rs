@@ -3,6 +3,7 @@
 //! the interface of M4.
 
 use serde::Serialize;
+use triador_store::classifications;
 use triador_store::first_organization::{self, OrganizationState};
 use triador_store::mirror::{self, AccountId, FolderRole};
 use triador_store::queue;
@@ -22,6 +23,11 @@ pub struct SyncStatus {
     pub first_organization: Option<OrganizationStatus>,
     /// Moves still waiting to reach Outlook.
     pub pending_moves: u64,
+    /// Emails in the inbox waiting for the triage.
+    pub pending_triage: u64,
+    /// Emails whose triage stopped on a configuration error, until the
+    /// configuration changes.
+    pub stopped_triage: u64,
     /// Rounds that ended well since the app started.
     pub rounds_done: u64,
     /// Rounds that stopped since the app started.
@@ -91,6 +97,9 @@ pub fn read(
             total: progress.total,
         });
     status.pending_moves = queue::pending_count(connection, account)?;
+    let waiting = classifications::waiting(connection, account)?;
+    status.pending_triage = waiting.pending;
+    status.stopped_triage = waiting.stopped;
     Ok(status)
 }
 

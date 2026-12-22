@@ -12,37 +12,21 @@
 //! waits (D29). When it goes on, those emails come back as known ones and
 //! nothing is added twice. Nothing here logs.
 
-use std::future::Future;
 use std::time::Duration;
 
-use triador_connector_api::{ConnectorError, MailConnector, MessageDetails, OffsetDateTime};
+use triador_ai::Classifier;
+use triador_connector_api::{ConnectorError, MailConnector, OffsetDateTime};
 use triador_store::first_organization::{self, OrganizationState, Progress};
 use triador_store::mirror::{self, AccountId, FolderRole, Page};
 use triador_store::{Connection, StoreError};
 
+use crate::queue::Sleep;
 use crate::round::{SyncError, read_new_details};
+use crate::triage::{Engine, ToSort, Triage, TriageSummary};
 
 /// How many days back the first organization reads, unless the
 /// configuration says otherwise.
 pub const DEFAULT_DAYS: u32 = 30;
-
-/// The sorting each email of the first organization goes through. In M2 it
-/// keeps every email in the inbox ([`KeepInInbox`]); the triage engine of
-/// M3 takes its place.
-pub trait Triage {
-    /// The folder `email` goes to, or `None` to keep it in the inbox.
-    fn place(&self, email: &MessageDetails) -> impl Future<Output = Option<FolderRole>> + Send;
-}
-
-/// Keeps every email in the inbox.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct KeepInInbox;
-
-impl Triage for KeepInInbox {
-    async fn place(&self, _email: &MessageDetails) -> Option<FolderRole> {
-        None
-    }
-}
 
 /// What one run of the first organization did, in counts only, and where
 /// it stands now.
@@ -52,8 +36,10 @@ pub struct OrganizationRun {
     pub progress: Progress,
     /// Inbox pages saved.
     pub pages: u32,
-    /// Emails the sorting sent to another folder, now in the queue.
+    /// Emails the triage sent to another folder, now in the queue.
     pub queued_moves: u32,
+    /// What the triage did.
+    pub triage: TriageSummary,
     /// New emails whose details failed on their own. They stay out of the
     /// mirror, untouched in the mailbox.
     pub failed_details: u32,
@@ -64,16 +50,22 @@ pub struct OrganizationRun {
 ///
 /// The first run starts it: `days` back from `now`, with the total the
 /// provider counts for those days. Later runs go on from the stored cursor.
-/// A pause takes effect after the page in progress. The moves the sorting
-/// asks for go to the operation queue, which runs after.
-pub async fn organize<C: MailConnector, T: Triage>(
+/// A pause takes effect after the page in progress. Each page goes in
+/// with the classifications of its emails and the moves they ask for,
+/// which the operation queue runs after.
+pub async fn organize<C, A, S>(
     connector: &C,
-    triage: &T,
+    triage: &Triage<A, S>,
     connection: &mut Connection,
     account: AccountId,
     now: OffsetDateTime,
     days: u32,
-) -> Result<OrganizationRun, SyncError> {
+) -> Result<OrganizationRun, SyncError>
+where
+    C: MailConnector,
+    A: Classifier + Sync,
+    S: Sleep + Sync,
+{
     let inbox = mirror::folder(connection, account, FolderRole::Inbox)?
         .ok_or(SyncError::Store(StoreError::UnknownFolder))?;
     let started = match first_organization::progress(connection, account)? {
@@ -88,6 +80,7 @@ pub async fn organize<C: MailConnector, T: Triage>(
         progress: started,
         pages: 0,
         queued_moves: 0,
+        triage: TriageSummary::default(),
         failed_details: 0,
     };
     let mut from_start = false;
@@ -111,18 +104,17 @@ pub async fn organize<C: MailConnector, T: Triage>(
         from_start = false;
         let read = read_new_details(connector, connection, account, &page.changes).await?;
         run.failed_details += read.failed;
-        let mut moves = Vec::new();
-        for email in &read.details {
-            if email.folder != inbox {
-                continue;
-            }
-            if let Some(role) = triage.place(email).await
-                && role != FolderRole::Inbox
-            {
-                moves.push((email.id.clone(), role));
-            }
-        }
-        run.queued_moves += u32::try_from(moves.len()).unwrap_or(u32::MAX);
+        // Only the emails still in the inbox go through the triage; one the
+        // person moved meanwhile goes in where it is.
+        let emails = read
+            .details
+            .iter()
+            .filter(|email| email.folder == inbox)
+            .map(ToSort::from_details)
+            .collect();
+        let engine = Engine::load(connection, account)?;
+        let sorted = triage.sort(&engine, emails).await;
+        run.triage.add(sorted.summary);
         let has_more = page.has_more;
         let saved = Page {
             folder: FolderRole::Inbox,
@@ -130,7 +122,9 @@ pub async fn organize<C: MailConnector, T: Triage>(
             changes: page.changes,
             cursor: page.cursor,
         };
-        first_organization::save_page(connection, account, &saved, &moves, now)?;
+        let (_, recorded) =
+            first_organization::save_page(connection, account, &saved, &sorted.classified, now)?;
+        run.queued_moves += recorded.moves;
         run.pages += 1;
         if !has_more {
             first_organization::finish(connection, account)?;

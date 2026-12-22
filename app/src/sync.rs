@@ -8,15 +8,17 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::{AppHandle, Manager, Runtime};
+use triador_ai::Classifier;
 use triador_connector_api::{ConnectorResult, MailConnector};
 use triador_store::Connection;
 use triador_store::mirror::{self, AccountId};
-use triador_sync::first_organization::Triage;
 use triador_sync::folders::FolderNames;
 use triador_sync::round::SyncError;
 use triador_sync::schedule::{
     Clock, Command, MailRound, Round, RoundReport, SchedulerHandle, SchedulerState,
 };
+
+use triador_sync::triage::Triage;
 
 use crate::status::{self, SyncStatus};
 
@@ -40,18 +42,18 @@ pub trait AccountSource {
 /// The app's round: on its first run it finds the account, which needs the
 /// network, then runs the full round. Until then it waits like any round
 /// that could not reach the provider.
-pub struct AppRound<C, T, K> {
-    waiting: Option<Parts<C, T, K>>,
-    ready: Option<MailRound<C, T, K>>,
+pub struct AppRound<C, A, K> {
+    waiting: Option<Parts<C, A, K>>,
+    ready: Option<MailRound<C, A, K>>,
     account: Arc<OnceLock<AccountId>>,
 }
 
 /// Everything a [`MailRound`] needs but the account.
-pub struct Parts<C, T, K> {
+pub struct Parts<C, A, K> {
     /// The mail provider.
     pub connector: C,
-    /// The sorting of the first organization.
-    pub triage: T,
+    /// The triage, with the AI when the app has its key and settings.
+    pub triage: Triage<A, K>,
     /// The time port.
     pub clock: K,
     /// The round's own connection.
@@ -62,9 +64,9 @@ pub struct Parts<C, T, K> {
     pub first_organization_days: u32,
 }
 
-impl<C, T, K> AppRound<C, T, K> {
+impl<C, A, K> AppRound<C, A, K> {
     /// A round that finds the account first, and publishes it in `account`.
-    pub fn new(parts: Parts<C, T, K>, account: Arc<OnceLock<AccountId>>) -> Self {
+    pub fn new(parts: Parts<C, A, K>, account: Arc<OnceLock<AccountId>>) -> Self {
         Self {
             waiting: Some(parts),
             ready: None,
@@ -73,10 +75,10 @@ impl<C, T, K> AppRound<C, T, K> {
     }
 }
 
-impl<C, T, K> Round for AppRound<C, T, K>
+impl<C, A, K> Round for AppRound<C, A, K>
 where
     C: MailConnector + AccountSource + Send + Sync,
-    T: Triage + Send + Sync,
+    A: Classifier + Send + Sync,
     K: Clock + Send + Sync,
 {
     async fn run(&mut self) -> Result<RoundReport, SyncError> {
@@ -146,6 +148,11 @@ pub async fn log_rounds(mut state: tokio::sync::watch::Receiver<SchedulerState>)
             last_stop = ?now.last_stop,
             waiting_for_sign_in = now.waiting_for_sign_in,
             failed_details = now.failed_details,
+            triaged_by_layers = now.last_triage.by_layers,
+            triaged_by_ai = now.last_triage.by_ai,
+            ai_fallbacks = now.last_triage.fallbacks,
+            left_pending = now.last_triage.left_pending,
+            ai_tokens = now.last_triage.tokens,
             "sync round"
         );
     }
@@ -166,11 +173,12 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, window_open: bool) {
 
 #[cfg(windows)]
 mod windows {
+    use triador_ai::credential::ApiKeyVault;
+    use triador_ai::gemini::GeminiClassifier;
     use triador_connector_outlook::auth::SavedSession;
     use triador_connector_outlook::connector::{OutlookConnector, TokenSource};
     use triador_connector_outlook::graph::GraphClient;
     use triador_store::{KeyVault, database_path, open_with_vault};
-    use triador_sync::first_organization::KeepInInbox;
     use triador_sync::schedule::{RuntimeClock, scheduler};
 
     use super::*;
@@ -208,9 +216,10 @@ mod windows {
         let round_connection = open_with_vault(&path, &vault).map_err(|e| e.to_string())?;
         let status = open_with_vault(&path, &vault).map_err(|error| error.to_string())?;
         let account = Arc::new(OnceLock::new());
+        let triage = ai_triage(&config);
         let parts = Parts {
             connector: OutlookConnector::new(GraphClient::default(), session),
-            triage: KeepInInbox,
+            triage,
             clock: RuntimeClock,
             connection: round_connection,
             names: config.folder_names(),
@@ -225,6 +234,35 @@ mod windows {
             status: Mutex::new(status),
             account,
         }))
+    }
+
+    /// The triage with the AI when the configuration names its project and
+    /// the vault has its key. Otherwise only layers 1 to 5 decide, and the
+    /// log says why, without the key.
+    fn ai_triage(config: &AppConfig) -> Triage<GeminiClassifier, RuntimeClock> {
+        let settings = config.triage_settings();
+        let Some(ai) = &config.ai else {
+            tracing::info!("no AI settings; the triage runs layers 1 to 5 only");
+            return Triage::layers_only(RuntimeClock, settings);
+        };
+        let credential = match ApiKeyVault::windows().and_then(|vault| vault.load()) {
+            Ok(Some(credential)) => credential,
+            Ok(None) => {
+                tracing::info!("no AI key in the vault; the triage runs layers 1 to 5 only");
+                return Triage::layers_only(RuntimeClock, settings);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the AI key could not be read; the triage runs layers 1 to 5 only");
+                return Triage::layers_only(RuntimeClock, settings);
+            }
+        };
+        match GeminiClassifier::new(ai, credential) {
+            Ok(classifier) => Triage::new(classifier, RuntimeClock, settings),
+            Err(error) => {
+                tracing::warn!(%error, "the AI could not start; the triage runs layers 1 to 5 only");
+                Triage::layers_only(RuntimeClock, settings)
+            }
+        }
     }
 }
 

@@ -17,10 +17,12 @@ use triador_connector_outlook::auth::RefreshTokenVault;
 use triador_store::first_organization::{self, OrganizationState, Progress};
 use triador_store::mirror::{self, AccountId, FolderRole};
 use triador_store::{Connection, KeyVault, StoreError, delete_database, queue};
-use triador_sync::first_organization::{KeepInInbox, organize};
+use triador_sync::first_organization::organize;
 use triador_sync::folders::{FolderNames, prepare_folders};
 use triador_sync::queue::{QueueSummary, Sleep, run_queue};
 use triador_sync::round::{SyncError, sync_folders};
+use triador_sync::schedule::RuntimeClock;
+use triador_sync::triage::{NoAi, Triage};
 
 /// The most delta pages read for one folder's count, so a loop on a bad
 /// link ends.
@@ -153,9 +155,12 @@ pub async fn organize_command<C: MailConnector, S: Sleep>(
     );
     let watcher = watch()?;
     let started = Instant::now();
+    // The triage comes to the proof tool with its own command (M3-17):
+    // until then, nothing is sorted and every email stays pending.
+    let triage = Triage::<NoAi, _>::keep_pending(RuntimeClock);
     let result = organize(
         mirror.connector,
-        &KeepInInbox,
+        &triage,
         mirror.connection,
         mirror.account,
         now,
@@ -222,11 +227,14 @@ pub async fn sync_command<C: MailConnector, S: Sleep>(
         return Ok(false);
     };
     let started = Instant::now();
+    let triage = Triage::<NoAi, _>::keep_pending(RuntimeClock);
     let summary = sync_folders(
         mirror.connector,
+        &triage,
         mirror.connection,
         mirror.account,
         Some(progress.since),
+        now,
     )
     .await
     .map_err(explain_sync)?;
