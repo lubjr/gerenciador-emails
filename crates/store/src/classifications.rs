@@ -526,6 +526,68 @@ pub fn tokens_since(
     })
 }
 
+/// The kept classifications of one category and layer, in counts only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tally {
+    /// The category the emails went to.
+    pub category: Category,
+    /// The layer that decided.
+    pub layer: Layer,
+    /// How many emails.
+    pub emails: u64,
+    /// Of them, the AI's answers that could not be used, blocked by the
+    /// provider's filters or unreadable, so sent to Vale uma olhada.
+    pub unusable: u64,
+    /// The tokens of the AI's calls.
+    pub tokens: TokensUsed,
+}
+
+/// The kept classifications of `account`, by category and layer, in
+/// counts only: for the proof tool's report (M3-17). Nothing of an email
+/// is read, not even the reason.
+pub fn tally(connection: &Connection, account: AccountId) -> Result<Vec<Tally>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT c.category, c.layer, count(*),
+                count(*) FILTER (WHERE c.layer = 'ia' AND c.confidence IS NULL),
+                coalesce(sum(c.input_tokens), 0), coalesce(sum(c.output_tokens), 0),
+                coalesce(sum(c.thinking_tokens), 0)
+         FROM classifications c JOIN emails e ON e.id = c.email_id
+         WHERE e.account_id = ?1
+         GROUP BY c.category, c.layer
+         ORDER BY c.category, c.layer",
+    )?;
+    let rows = statement.query_map([account.0], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            [
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, i64>(6)?,
+            ],
+        ))
+    })?;
+    let count = |value: i64| u64::try_from(value).unwrap_or(0);
+    let mut tallies = Vec::new();
+    for row in rows {
+        let (category, layer, [emails, unusable, input, output, thinking]) = row?;
+        tallies.push(Tally {
+            category: Category::from_code(&category).ok_or(StoreError::BadClassification)?,
+            layer: Layer::from_code(&layer).ok_or(StoreError::BadClassification)?,
+            emails: count(emails),
+            unusable: count(unusable),
+            tokens: TokensUsed {
+                input: count(input),
+                output: count(output),
+                thinking: count(thinking),
+            },
+        });
+    }
+    Ok(tallies)
+}
+
 /// How many emails of an account wait for the triage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Waiting {

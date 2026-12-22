@@ -27,21 +27,31 @@ use std::time::Duration;
 use keyring_core::CredentialStore;
 use serde::Deserialize;
 use tokio::sync::Mutex;
+use triador_ai::config::GeminiConfig;
+use triador_ai::credential::Credential;
+use triador_ai::gemini::GeminiClassifier;
+use triador_ai::price::Price;
 use triador_connector_api::{ConnectorError, OffsetDateTime};
 use triador_connector_outlook::auth::{
     AuthConfig, AuthError, RefreshTokenVault, SavedSession, open_in_browser, sign_in,
 };
 use triador_connector_outlook::connector::{OutlookConnector, TokenSource};
 use triador_connector_outlook::graph::GraphClient;
+use triador_core::sensitive::Sensitive;
+use triador_core::triage::Cutoffs;
 use triador_store::mirror;
 use triador_store::{Connection, KeyVault, StoreError, open_with_vault};
 use triador_sync::first_organization::DEFAULT_DAYS;
 use triador_sync::folders::FolderNames;
 use triador_sync::schedule::RuntimeClock;
+use triador_sync::triage::{Triage, TriageSettings};
 
 use self::steps::{Mirror, Watcher, explain_connector};
 
 const ACCOUNT_VARIABLE: &str = "TRIADOR_CONTA_TESTE";
+
+/// The access token for Vertex AI, never on the command line (M3-17).
+const TOKEN_VARIABLE: &str = "TRIADOR_VERTEX_TOKEN";
 
 /// The app's folder, the same identifier Tauri uses for its own files.
 const APP_FOLDER: &str = "io.github.lubjr.triador";
@@ -61,10 +71,13 @@ Comandos:
   organizar     faz a primeira organização da Caixa de Entrada (P e Enter pausam)
   retomar       continua a primeira organização pausada
   sincronizar   roda uma rodada de sincronização em todas as pastas acompanhadas
-  relatorio     compara, por pasta, o banco com o Outlook
+  triar         classifica os e-mails que esperam na Caixa de Entrada e move no Outlook
+                (com --esperar, para antes de mover, para você mexer num e-mail à mão)
+  relatorio     compara, por pasta, o banco com o Outlook, e mostra a triagem
   limpar        apaga deste computador o banco, a chave do banco e o login
 
 A conta também pode vir da variável TRIADOR_CONTA_TESTE.
+O triar usa a IA com um token de acesso na variável TRIADOR_VERTEX_TOKEN.
 O arquivo de configuração padrão é o do app:
 %APPDATA%\\io.github.lubjr.triador\\config.json";
 
@@ -75,6 +88,7 @@ enum Command {
     Organize,
     Resume,
     Sync,
+    Triage,
     Report,
     Clean,
 }
@@ -86,6 +100,7 @@ impl Command {
             "organizar" => Self::Organize,
             "retomar" => Self::Resume,
             "sincronizar" => Self::Sync,
+            "triar" => Self::Triage,
             "relatorio" | "relatório" => Self::Report,
             "limpar" => Self::Clean,
             _ => return None,
@@ -99,12 +114,15 @@ struct Args {
     command: Command,
     account: Option<String>,
     config: Option<PathBuf>,
+    /// Stop before the moves, so the owner can move an email by hand.
+    wait: bool,
 }
 
 fn parse_args(words: &[String], account_variable: Option<String>) -> Result<Args, String> {
     let mut command = None;
     let mut account = account_variable.filter(|value| !value.trim().is_empty());
     let mut config = None;
+    let mut wait = false;
     let mut words = words.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
@@ -121,6 +139,7 @@ fn parse_args(words: &[String], account_variable: Option<String>) -> Result<Args
                     words.next().ok_or("falta o arquivo depois de --config")?,
                 ))
             }
+            "--esperar" => wait = true,
             other if command.is_none() => {
                 command =
                     Some(Command::parse(other).ok_or(format!("comando desconhecido: {other}"))?);
@@ -128,15 +147,21 @@ fn parse_args(words: &[String], account_variable: Option<String>) -> Result<Args
             other => return Err(format!("não entendi: {other}")),
         }
     }
+    let command = command.ok_or("falta o comando")?;
+    if wait && command != Command::Triage {
+        return Err("--esperar só vale para o triar".into());
+    }
     Ok(Args {
-        command: command.ok_or("falta o comando")?,
+        command,
         account,
         config,
+        wait,
     })
 }
 
 /// What the proof reads from the app's `config.json`. Only `outlook` is
 /// required; the rhythm, which a single run does not use, is left out.
+/// The triage reads `ai` and `triage` as the app does.
 #[derive(Debug, Deserialize)]
 struct ProofConfig {
     outlook: AuthConfig,
@@ -144,6 +169,55 @@ struct ProofConfig {
     folders: Option<Folders>,
     #[serde(default = "default_days")]
     first_organization_days: u32,
+    #[serde(default)]
+    ai: Option<GeminiConfig>,
+    #[serde(default)]
+    triage: TriageValues,
+}
+
+/// How the triage calls the AI, as the app reads it.
+#[derive(Debug, Deserialize)]
+struct TriageValues {
+    #[serde(default = "default_calls")]
+    ai_calls_at_once: usize,
+    #[serde(default)]
+    cutoffs: Option<Cutoffs>,
+    #[serde(default = "default_code_hours")]
+    code_hours: u64,
+    #[serde(default = "default_cap")]
+    monthly_cap_usd: f64,
+    #[serde(default)]
+    price: Option<PriceValues>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct PriceValues {
+    input: f64,
+    output: f64,
+}
+
+impl Default for TriageValues {
+    fn default() -> Self {
+        Self {
+            ai_calls_at_once: default_calls(),
+            cutoffs: None,
+            code_hours: default_code_hours(),
+            monthly_cap_usd: default_cap(),
+            price: None,
+        }
+    }
+}
+
+fn default_calls() -> usize {
+    TriageSettings::default().concurrency
+}
+
+fn default_code_hours() -> u64 {
+    TriageSettings::default().code_life.as_secs() / 3600
+}
+
+fn default_cap() -> f64 {
+    TriageSettings::default().monthly_cap_usd
 }
 
 #[derive(Debug, Deserialize)]
@@ -158,6 +232,25 @@ fn default_days() -> u32 {
 }
 
 impl ProofConfig {
+    /// The triage's settings, as the app's: the price of the configured
+    /// model when the file names none.
+    fn triage_settings(&self) -> TriageSettings {
+        TriageSettings {
+            concurrency: self.triage.ai_calls_at_once,
+            cutoffs: self.triage.cutoffs.unwrap_or_default(),
+            code_life: Duration::from_secs(self.triage.code_hours * 3600),
+            monthly_cap_usd: self.triage.monthly_cap_usd,
+            price: match self.triage.price {
+                Some(price) => Price {
+                    input: price.input,
+                    output: price.output,
+                },
+                None => Price::of(self.ai.as_ref().map(|ai| ai.model).unwrap_or_default()),
+            },
+            ..TriageSettings::default()
+        }
+    }
+
     fn folder_names(&self) -> FolderNames {
         match &self.folders {
             Some(folders) => FolderNames {
@@ -195,6 +288,29 @@ fn read_config(path: &Path) -> Result<ProofConfig, String> {
             path.display()
         ));
     }
+    let triage = &config.triage;
+    let money_ok = |value: f64| value.is_finite() && value >= 0.0;
+    if triage.ai_calls_at_once == 0
+        || triage.code_hours == 0
+        || !money_ok(triage.monthly_cap_usd)
+        || triage
+            .price
+            .is_some_and(|price| !money_ok(price.input) || !money_ok(price.output))
+    {
+        return Err(format!(
+            "No arquivo {}, a parte \"triage\" tem um valor que não vale: ai_calls_at_once e \
+             code_hours maiores que zero, monthly_cap_usd e price sem valor negativo.",
+            path.display()
+        ));
+    }
+    if let Some(ai) = &config.ai
+        && GeminiConfig::new(ai.project_id.clone(), ai.region, ai.model).is_err()
+    {
+        return Err(format!(
+            "No arquivo {}, o project_id da parte \"ai\" não é um ID de projeto do Google Cloud.",
+            path.display()
+        ));
+    }
     Ok(config)
 }
 
@@ -214,6 +330,8 @@ struct Place {
     pause: Arc<AtomicBool>,
     /// Where the progress lines go while the organization runs.
     progress_out: Arc<dyn Fn() -> Box<dyn Write + Send> + Send + Sync>,
+    /// The access token for Vertex AI, from the environment.
+    vertex_token: Option<Sensitive<String>>,
 }
 
 impl Place {
@@ -251,7 +369,10 @@ pub async fn main() -> ExitCode {
         }
     };
     let place = match windows_place() {
-        Ok(place) => place,
+        Ok(place) => Place {
+            vertex_token: vertex_token(std::env::var(TOKEN_VARIABLE).ok()),
+            ..place
+        },
         Err(problem) => {
             let _ = writeln!(out, "{problem}");
             return ExitCode::FAILURE;
@@ -287,7 +408,16 @@ fn windows_place() -> Result<Place, String> {
         graph: GraphClient::default(),
         pause: Arc::new(AtomicBool::new(false)),
         progress_out: Arc::new(|| Box::new(std::io::stdout())),
+        vertex_token: None,
     })
+}
+
+/// The access token, when the variable holds one.
+fn vertex_token(value: Option<String>) -> Option<Sensitive<String>> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .map(Sensitive::new)
 }
 
 #[cfg(not(windows))]
@@ -320,6 +450,11 @@ async fn try_run(
     };
     let config = read_config(&path)?;
     let account = args.account.as_deref().map(str::trim).ok_or(NO_ACCOUNT)?;
+    // The AI is checked before anything reaches Microsoft or the database.
+    let ai = match args.command {
+        Command::Triage => Some(classifier(&config, &path, place.vertex_token.clone())?),
+        _ => None,
+    };
 
     if args.command == Command::Login {
         let _ = writeln!(
@@ -412,9 +547,39 @@ async fn try_run(
             .await
         }
         Command::Sync => steps::sync_command(mirror, &RuntimeClock, now, out).await,
-        Command::Report => steps::report(mirror, out).await,
+        Command::Triage => {
+            let ai = ai.ok_or("a IA não foi preparada")?;
+            let triage = Triage::new(ai, RuntimeClock, config.triage_settings());
+            let wait: Option<&mut dyn BufRead> = if args.wait { Some(input) } else { None };
+            steps::triage_command(mirror, &triage, &RuntimeClock, now, wait, out).await
+        }
+        Command::Report => steps::report(mirror, &config.triage_settings(), now, out).await,
     }
 }
+
+/// The AI of the configuration, with the access token of the environment.
+fn classifier(
+    config: &ProofConfig,
+    path: &Path,
+    token: Option<Sensitive<String>>,
+) -> Result<GeminiClassifier, String> {
+    let ai = config.ai.as_ref().ok_or_else(|| {
+        format!(
+            "O arquivo {} não tem a parte \"ai\", com o projeto do Google Cloud.\n\
+             Acrescente, ao lado de \"outlook\":\n\
+             \"ai\": {{ \"project_id\": \"triador-teste\", \"region\": \"us\" }}",
+            path.display()
+        )
+    })?;
+    let token = token.ok_or(NO_TOKEN)?;
+    GeminiClassifier::new(ai, Credential::AccessToken(token))
+        .map_err(|error| format!("Não deu para preparar a IA: {error}"))
+}
+
+const NO_TOKEN: &str = "Falta o token de acesso do Google Cloud.\n\
+                        1. No Cloud Shell do projeto triador-teste, rode: gcloud auth print-access-token\n\
+                        2. No PowerShell, rode: $env:TRIADOR_VERTEX_TOKEN = \"<cole o token aqui>\"\n\
+                        3. Rode o triar de novo na mesma janela. O token vale por uma hora.";
 
 async fn is_test_account<T: TokenSource>(
     connector: &OutlookConnector<T>,
