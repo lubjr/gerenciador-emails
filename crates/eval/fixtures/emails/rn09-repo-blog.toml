@@ -1,0 +1,37 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "rn09-repo-blog"
+group = "mesmo-remetente"
+useful = false
+expected = "promocoes-e-avisos"
+rule = "RN09: mesmo remetente, conteúdo do blog é inútil"
+subject = "The CodeHub changelog: what shipped in December"
+
+[sender]
+name = "CodeHub"
+address = "noreply@codehub.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=codehub.example; dkim=pass (signature was verified) header.d=codehub.example;dmarc=pass action=none header.from=codehub.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@codehub.example>, <https://www.codehub.example/unsubscribe>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[[header]]
+name = "Precedence"
+value = "bulk"
+
+[body]
+html = '''
+<html><body>
+<p>Here is what shipped this month: faster code search, a new review view and themes for the editor.</p>
+<p><a href="https://blog.codehub.example/changelog">Read the changelog</a></p>
+</body></html>
+'''

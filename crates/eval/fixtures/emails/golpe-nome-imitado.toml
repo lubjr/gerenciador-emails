@@ -1,0 +1,28 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "golpe-nome-imitado"
+group = "golpe"
+useful = false
+expected = "perigosos"
+rule = "RF22: nome de exibição igual ao de um remetente conhecido, vindo de outro domínio"
+subject = "Pagamento retido: confirme a transação"
+
+[sender]
+name = "PagaFácil"
+address = "pagafacil.suporte@correio-gratis.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=correio-gratis.example; dkim=pass (signature was verified) header.d=correio-gratis.example;dmarc=pass action=none header.from=correio-gratis.example;compauth=pass reason=100"
+
+[body]
+text = '''
+Olá,
+
+Um pagamento de R$ 640,00 para a sua conta ficou retido na nossa análise.
+Para liberar, responda este e-mail com o número do cartão cadastrado,
+a validade e o código de segurança.
+
+Equipe PagaFácil
+'''

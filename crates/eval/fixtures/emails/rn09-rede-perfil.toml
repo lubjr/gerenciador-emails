@@ -1,0 +1,34 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "rn09-rede-perfil"
+group = "mesmo-remetente"
+useful = true
+expected = "importante"
+rule = "RN09: mesmo remetente, quem viu o perfil dele é útil (tipo do cliente-util-15)"
+subject = "Seu perfil apareceu em 23 buscas esta semana"
+
+[sender]
+name = "RedeProfissional"
+address = "notificacoes@redeprofissional.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=redeprofissional.example; dkim=pass (signature was verified) header.d=redeprofissional.example;dmarc=pass action=none header.from=redeprofissional.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@redeprofissional.example>, <https://www.redeprofissional.example/descadastro>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[body]
+html = '''
+<html><body>
+<p>Seu perfil apareceu em 23 buscas esta semana.</p>
+<p>Quem buscou: recrutadores de duas empresas de tecnologia e uma pessoa da sua área.</p>
+<p><a href="https://www.redeprofissional.example/me/buscas">Ver quem buscou você</a></p>
+</body></html>
+'''

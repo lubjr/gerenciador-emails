@@ -1,0 +1,28 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "cobranca-boleto-condominio"
+group = "cobranca"
+useful = true
+expected = "importante"
+rule = "RN10: boleto"
+subject = "Boleto do condomínio de janeiro"
+
+[sender]
+name = "Administradora Lar Seguro"
+address = "boletos@larseguro.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=larseguro.example; dkim=pass (signature was verified) header.d=larseguro.example;dmarc=pass action=none header.from=larseguro.example;compauth=pass reason=100"
+
+[body]
+text = '''
+Prezado condômino,
+
+Segue o boleto da taxa condominial de janeiro, no valor de R$ 845,00,
+com vencimento em 10/01. O boleto também está disponível no portal
+do condomínio.
+
+Administradora Lar Seguro
+'''

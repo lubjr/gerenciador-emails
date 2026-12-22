@@ -1,0 +1,35 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "cobranca-fatura-cartao"
+group = "cobranca"
+useful = true
+expected = "importante"
+rule = "RN10: fatura, mesmo vinda de remetente com List-Unsubscribe"
+subject = "Sua fatura de dezembro está disponível"
+
+[sender]
+name = "Banco Aurora"
+address = "faturas@bancoaurora.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=bancoaurora.example; dkim=pass (signature was verified) header.d=bancoaurora.example;dmarc=pass action=none header.from=bancoaurora.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@bancoaurora.example>, <https://www.bancoaurora.example/descadastro>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[body]
+html = '''
+<html><body>
+<p>Olá,</p>
+<p>A fatura do seu cartão final 4410 fechou em R$ 2.318,55, com vencimento em 10 de janeiro.</p>
+<p>Você pode pagar pelo aplicativo, pelo código de barras ou pelo PIX.</p>
+<p style="font-size:11px">Para deixar de receber comunicações de marketing, use o link de descadastro.</p>
+</body></html>
+'''

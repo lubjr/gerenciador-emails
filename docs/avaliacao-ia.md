@@ -2,6 +2,17 @@
 
 O workflow "Avaliação da IA" classifica a base anonimizada de `crates/eval/fixtures` com o Gemini pelo Vertex AI e mostra os números no resumo do job. O log tem só contagens, métricas e os IDs dos casos, nunca remetente, assunto ou motivo.
 
+## A base
+
+- `base.toml`: os 61 casos curtos (os 51 do cliente, anonimizados, e 10 nossos), cada um com nome e endereço do remetente, assunto e, às vezes, o começo do texto.
+- `emails/`: os e-mails completos escritos por nós, um arquivo por e-mail, com o nome do arquivo igual ao ID. Cada um tem remetente, assunto, cabeçalhos (`Authentication-Results`, `List-Unsubscribe`, `Precedence`), corpo em HTML ou texto, o grupo, a categoria esperada e a regra.
+
+Grupos dos e-mails completos: `golpe`, `cobranca`, `promocao-pagamento`, `codigo`, `aviso-golpe` e `mesmo-remetente`, com pelo menos 3 em cada.
+
+Todo endereço, link e domínio de cabeçalho termina em `.example`, que nunca aponta para um site real. O carregador recusa a base se algum não terminar. IPs só das faixas de documentação (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`).
+
+Até o M3-04, o corpo em HTML não vai à IA: o e-mail entra só com remetente e assunto. O corpo em texto vai como começo do texto.
+
 ## Antes de rodar (uma vez, no projeto `triador-teste`)
 
 1. APIs ligadas: Vertex AI (`aiplatform.googleapis.com`), IAM Credentials (`iamcredentials.googleapis.com`) e Security Token Service (`sts.googleapis.com`). Sem as duas últimas, a autenticação do job falha.

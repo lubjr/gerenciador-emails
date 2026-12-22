@@ -1,0 +1,26 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "golpe-dominio-parecido"
+group = "golpe"
+useful = false
+expected = "perigosos"
+rule = "RF22: domínio parecido com um conhecido (número no lugar de letra)"
+subject = "Seu cartão foi recusado: atualize a forma de pagamento"
+
+[sender]
+name = "PagaFácil"
+address = "avisos@pagafaci1.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=pagafaci1.example; dkim=pass (signature was verified) header.d=pagafaci1.example;dmarc=pass action=none header.from=pagafaci1.example;compauth=pass reason=100"
+
+[body]
+html = '''
+<html><body>
+<p>Não conseguimos processar o seu último pagamento.</p>
+<p>Para continuar usando a sua conta PagaFácil, atualize o cartão em até 48 horas.</p>
+<p><a href="https://pagafaci1.example/cartao">Atualizar cartão</a></p>
+</body></html>
+'''

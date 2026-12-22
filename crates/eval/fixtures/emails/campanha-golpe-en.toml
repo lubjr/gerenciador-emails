@@ -1,0 +1,38 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "campanha-golpe-en"
+group = "aviso-golpe"
+useful = false
+expected = "promocoes-e-avisos"
+rule = "RN10: aviso genérico de golpe em campanha não é segurança da conta"
+subject = "Stay safe: how to spot phishing emails"
+
+[sender]
+name = "Streamly"
+address = "news@streamly.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=streamly.example; dkim=pass (signature was verified) header.d=streamly.example;dmarc=pass action=none header.from=streamly.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@streamly.example>, <https://www.streamly.example/unsubscribe>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[[header]]
+name = "Precedence"
+value = "bulk"
+
+[body]
+html = '''
+<html><body>
+<p>Scammers sometimes pretend to be Streamly. Here is how to spot a fake email:
+check the sender address, never share your password, and go to the site by typing its address.</p>
+<p><a href="https://help.streamly.example/phishing">Read the guide</a></p>
+</body></html>
+'''

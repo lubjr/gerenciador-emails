@@ -1,0 +1,40 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "campanha-golpe-pagafacil"
+group = "aviso-golpe"
+useful = false
+expected = "promocoes-e-avisos"
+rule = "RN10: aviso genérico de golpe em campanha não é segurança da conta"
+subject = "Fim de ano sem golpes: 5 cuidados com o seu dinheiro"
+
+[sender]
+name = "PagaFácil"
+address = "comunicacao@pagafacil.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=pagafacil.example; dkim=pass (signature was verified) header.d=pagafacil.example;dmarc=pass action=none header.from=pagafacil.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@pagafacil.example>, <https://www.pagafacil.example/descadastro>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[[header]]
+name = "Precedence"
+value = "bulk"
+
+[body]
+html = '''
+<html><body>
+<h2>Fim de ano sem golpes</h2>
+<p>Nesta época os golpistas ficam mais ativos. Veja 5 cuidados: desconfie de links por mensagem,
+nunca passe sua senha, confira o destinatário do PIX, use a verificação em duas etapas
+e fale com a gente só pelos canais oficiais.</p>
+<p><a href="https://blog.pagafacil.example/seguranca">Leia no blog</a></p>
+</body></html>
+'''

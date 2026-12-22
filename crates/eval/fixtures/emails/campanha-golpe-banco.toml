@@ -1,0 +1,38 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "campanha-golpe-banco"
+group = "aviso-golpe"
+useful = false
+expected = "promocoes-e-avisos"
+rule = "RN10: aviso genérico de golpe em campanha não é segurança da conta"
+subject = "Golpe da falsa central: saiba como se proteger"
+
+[sender]
+name = "Banco Aurora"
+address = "novidades@bancoaurora.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=bancoaurora.example; dkim=pass (signature was verified) header.d=bancoaurora.example;dmarc=pass action=none header.from=bancoaurora.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@bancoaurora.example>, <https://www.bancoaurora.example/descadastro>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[[header]]
+name = "Precedence"
+value = "bulk"
+
+[body]
+html = '''
+<html><body>
+<p>O Banco Aurora nunca liga pedindo senha, código ou transferência.</p>
+<p>Se receber uma ligação assim, desligue e procure o atendimento pelo aplicativo.</p>
+<p><a href="https://www.bancoaurora.example/seguranca">Saiba mais sobre segurança</a></p>
+</body></html>
+'''

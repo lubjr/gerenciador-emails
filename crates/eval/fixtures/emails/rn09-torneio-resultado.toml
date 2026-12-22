@@ -1,0 +1,35 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "rn09-torneio-resultado"
+group = "mesmo-remetente"
+useful = true
+expected = "importante"
+rule = "RN09: mesmo remetente, resultado do torneio dele é útil (tipo do cliente-util-14)"
+subject = "Seu desempenho no torneio da semana"
+
+[sender]
+name = "Torneio Quant"
+address = "noreply@torneioquant.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=torneioquant.example; dkim=pass (signature was verified) header.d=torneioquant.example;dmarc=pass action=none header.from=torneioquant.example;compauth=pass reason=100"
+
+[[header]]
+name = "List-Unsubscribe"
+value = "<mailto:sair@torneioquant.example>, <https://www.torneioquant.example/descadastro>"
+
+[[header]]
+name = "List-Unsubscribe-Post"
+value = "List-Unsubscribe=One-Click"
+
+[body]
+html = '''
+<html><body>
+<p>Olá, quant_exemplo,</p>
+<p>O torneio da semana fechou. Seu modelo terminou em 37º lugar entre 2.140 participantes,
+com correlação de 0,031 e pagamento de 4,2 tokens.</p>
+<p><a href="https://www.torneioquant.example/minhas-submissoes">Ver suas submissões</a></p>
+</body></html>
+'''

@@ -1,0 +1,29 @@
+# E-mail completo escrito por nós (M3-02). Tudo inventado; todo domínio
+# termina em .example.
+
+id = "codigo-verification-en"
+group = "codigo"
+useful = true
+expected = "importante"
+rule = "RN11: código de verificação em inglês também conta"
+subject = "[CodeHub] Please verify your device"
+
+[sender]
+name = "CodeHub"
+address = "noreply@codehub.example"
+
+[[header]]
+name = "Authentication-Results"
+value = "spf=pass (sender IP is 203.0.113.10) smtp.mailfrom=codehub.example; dkim=pass (signature was verified) header.d=codehub.example;dmarc=pass action=none header.from=codehub.example;compauth=pass reason=100"
+
+[body]
+text = '''
+Hey there,
+
+A sign-in attempt requires further verification. Enter this code to
+verify your device: 739021
+
+If you did not attempt to sign in, change your password.
+
+The CodeHub Team
+'''
