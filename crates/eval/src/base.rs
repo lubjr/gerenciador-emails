@@ -683,6 +683,50 @@ mod tests {
     }
 
     #[test]
+    fn rn09_the_headers_never_decide_and_the_pairs_reach_the_ai() {
+        use triador_core::triage::headers::{BULK, Headers, UNSUBSCRIBE};
+        use triador_core::triage::lists::{Lists, SenderLists};
+        use triador_core::triage::protected::Protected;
+        use triador_core::triage::security::Security;
+        use triador_core::triage::{Check, Finding, Layer, Triage, run};
+        let full = full();
+        let known = known(&full);
+        let security = Security::new(&known);
+        let protected = Protected::new();
+        let lists = SenderLists::new();
+        let layers = Lists::new(&lists, &protected);
+        let headers = Headers::new();
+        for case in &full {
+            let facts = case.facts().unwrap();
+            assert!(
+                !matches!(headers.check(&facts, &[]), Finding::Decides(_)),
+                "{}",
+                case.id
+            );
+            if case.group != "mesmo-remetente" {
+                continue;
+            }
+            let triage = run(&facts, &[&security, &layers, &protected, &headers]);
+            let Triage::NeedsAi(signals) = triage else {
+                panic!("{} reaches the AI: {triage:?}", case.id);
+            };
+            assert!(signals.contains(&UNSUBSCRIBE), "{}", case.id);
+            assert!(
+                signals.iter().all(|s| s.layer() == Layer::Headers),
+                "{}",
+                case.id
+            );
+        }
+        let bill = full.iter().find(|c| c.id == "cobranca-invoice-en").unwrap();
+        let bill = bill.facts().unwrap();
+        assert_eq!(headers.signals(&bill), [UNSUBSCRIBE, BULK]);
+        let Triage::Decided(decision) = run(&bill, &[&protected, &headers]) else {
+            panic!("the bill is protected");
+        };
+        assert_eq!(decision.layer, Layer::Protected);
+    }
+
+    #[test]
     fn short_cases_have_an_address_too() {
         for case in base().iter().filter(|c| c.email.is_none()) {
             assert!(case.address.ends_with(DOMAIN), "{}", case.id);

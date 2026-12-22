@@ -15,7 +15,7 @@ O e-mail passa pelas camadas nesta ordem. A primeira que decide encerra a triage
 | 5 | Regras locais | M3-09 |
 | 6 | IA | M3-10 |
 
-As camadas 1 a 3 já estão prontas (abaixo); as camadas 4 e 5 ainda estão vazias.
+As camadas 1 a 4 já estão prontas (abaixo); a camada 5 ainda está vazia.
 
 Um sinal é uma frase curta escrita pelo app, nunca texto do e-mail. Ele pode ter uma marca:
 
@@ -63,7 +63,18 @@ Nada é protegido quando a camada 1 decidiu Perigosos. Com um sinal técnico de 
 
 "Sempre tirar da caixa" pergunta à camada 3 antes de decidir. Um código também conta, para ficar à vista enquanto vale.
 
-O mesmo arquivo guarda as frases de pedido de dados da camada 1 e os domínios de e-mail público das listas.
+O mesmo arquivo guarda as frases de pedido de dados da camada 1, os domínios de e-mail público das listas e as palavras da camada 4.
+
+## Camada 4: sinais de cabeçalho
+
+A camada nunca decide, porque o mesmo remetente manda e-mail útil e inútil (RN09). Ela só deixa sinais simples para as regras e para a IA:
+
+- link de descadastro (List-Unsubscribe);
+- Precedence com bulk ou list. Sem o cabeçalho, ou com ele vazio, não há sinal: os e-mails espelhados antes de o cabeçalho ser guardado não têm, e isso não quer dizer que sejam pessoais;
+- remetente que não recebe resposta, como noreply ou naoresponda, na parte do endereço antes do @;
+- palavras de marketing no assunto, como desconto, oferta, cupom, black friday, newsletter, sale, off e %.
+
+As palavras ficam nas seções "marketing" e "sem resposta" do `patterns.txt`.
 
 ## Regras sobre a resposta da IA
 

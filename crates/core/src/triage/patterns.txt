@@ -185,6 +185,37 @@ pague sua fatura com
 no payment due
 no payments due
 
+[marketing]
+# Palavras de marketing no assunto (RN09). Só dão um sinal para a IA, nunca
+# decidem: o mesmo remetente manda e-mail útil e inútil. A expressão vale
+# como palavra inteira; "%" vale em qualquer lugar do assunto.
+desconto
+descontos
+oferta
+ofertas
+cupom
+cupons
+promoção
+promoções
+liquidação
+black friday
+newsletter
+sale
+off
+%
+
+[sem resposta]
+# Remetentes que não recebem resposta, como noreply@ (RN09). Vale quando a
+# parte do endereço antes do @ contém a expressão. Só dá um sinal.
+noreply
+no-reply
+no_reply
+donotreply
+do-not-reply
+naoresponda
+nao-responda
+nao_responda
+
 [pedido de dados]
 # Pedido de senha, cartão ou código (camada 1). Só conta junto com outro
 # sinal de golpe. Aqui basta a expressão aparecer em qualquer ponto do
