@@ -58,6 +58,19 @@ Sem conexão ou com novo login, o executor para e a operação fica pendente par
 
 Operações do mesmo e-mail rodam em ordem, cada uma saindo de onde a anterior deixou. A operação feita fica marcada, para a delta seguinte não tratar o movimento como ação da pessoa (RF05, no M6).
 
+## Ritmo
+
+O agendador (`triador_sync::schedule`) decide quando as rodadas rodam (RNF14). Os valores vêm da configuração (`Rhythm`):
+
+- Uma rodada a cada 1 minuto com a janela aberta e a cada 5 minutos sem janela. Abrir a janela pede uma rodada na hora.
+- Nunca duas rodadas ao mesmo tempo. Pedidos feitos durante uma rodada viram uma rodada só, logo em seguida.
+- Depois de uma queda de conexão, a próxima tentativa vem em 5 segundos, e a espera dobra a cada nova queda até o intervalo normal.
+- Um 429 que chegou até a rodada faz o agendador esperar pelo menos o tempo pedido.
+- Pedido de novo login: o agendador para de rodar, mesmo com a janela aberta, até o app avisar que a pessoa entrou de novo.
+- O tempo vem pela porta `Clock`. O relógio do app lê a hora do sistema a cada chamada e usa o tokio só para esperar, então as datas continuam certas depois de o computador dormir com o app na bandeja. Os testes usam um relógio que segue o tempo do tokio pausado.
+
+A rodada que o app roda (`MailRound`) confere as pastas, segue a primeira organização enquanto ela não terminou, lê as pastas acompanhadas e roda a fila. A primeira leitura de uma pasta vai só até a data da primeira organização, não pelo histórico inteiro.
+
 ## Testes
 
 Os testes usam a caixa falsa da crate `sync`, só com e-mails inventados. Ela programa quedas de rede, 429, cursor vencido, e-mail sumido e chamadas que nunca respondem, para simular o app fechando no meio.

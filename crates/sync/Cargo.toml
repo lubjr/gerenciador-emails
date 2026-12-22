@@ -15,9 +15,11 @@ permanent-delete = ["triador-connector-api/permanent-delete"]
 workspace = true
 
 [dependencies]
+tokio = { version = "1.54.2", features = ["macros", "sync", "time"] }
 triador-connector-api = { path = "../connector-api" }
 triador-store = { path = "../store" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
 triador-core = { path = "../core" }

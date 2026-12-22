@@ -294,7 +294,7 @@ impl<C: MailConnector> FolderReader<'_, C> {
     }
 
     async fn new_details(
-        &self,
+        &mut self,
         changes: &[MessageChange],
         summary: &mut FolderSummary,
     ) -> Result<Vec<MessageDetails>, Stop> {
@@ -347,7 +347,7 @@ pub(crate) struct NewDetails {
 /// failure of the whole call.
 pub(crate) async fn read_new_details<C: MailConnector>(
     connector: &C,
-    connection: &Connection,
+    connection: &mut Connection,
     account: AccountId,
     changes: &[MessageChange],
 ) -> Result<NewDetails, SyncError> {
