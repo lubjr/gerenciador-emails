@@ -15,7 +15,7 @@ O e-mail passa pelas camadas nesta ordem. A primeira que decide encerra a triage
 | 5 | Regras locais | M3-09 |
 | 6 | IA | M3-10 |
 
-As camadas 1 a 4 já estão prontas (abaixo); a camada 5 ainda está vazia.
+As camadas 1 a 5 já estão prontas (abaixo).
 
 Um sinal é uma frase curta escrita pelo app, nunca texto do e-mail. Ele pode ter uma marca:
 
@@ -75,6 +75,17 @@ A camada nunca decide, porque o mesmo remetente manda e-mail útil e inútil (RN
 - palavras de marketing no assunto, como desconto, oferta, cupom, black friday, newsletter, sale, off e %.
 
 As palavras ficam nas seções "marketing" e "sem resposta" do `patterns.txt`.
+
+## Camada 5: regras locais
+
+Uma regra local é o endereço do remetente, um padrão de assunto e a categoria que a pessoa escolheu (RN04). O padrão é o assunto em minúsculas, sem acento, números, nomes de mês, pontuação nem "Re:" ou "Fwd:" na frente: "Sua fatura de dezembro: R$ 210,00" e "Re: Sua fatura de janeiro: R$ 198,40" têm o mesmo padrão.
+
+- Um e-mail do mesmo endereço com o mesmo padrão vai para a categoria da regra, sem chamar a IA.
+- O mesmo remetente com outro padrão não é pego (RN09).
+- As camadas 1 e 3 vêm antes: Perigosos da camada 1 e assunto protegido decidem antes da regra (RN03, RN10).
+- Com sinal técnico de golpe, a regra só decide se disser Perigosos; senão dá um sinal e a IA decide. Uma regra de Promoções e avisos também não decide quando há sinal de importância.
+
+Quem escreve as regras é o M6, com os pesos da Arq 6.4. No M3 a tabela fica vazia e os testes põem as regras à mão.
 
 ## Regras sobre a resposta da IA
 

@@ -92,6 +92,9 @@ pub enum StoreError {
     /// A public email domain such as `gmail.com` put on a sender list: only
     /// its addresses can go there.
     PublicDomainOnList,
+    /// A local rule whose sender is not an address or whose subject has no
+    /// pattern, or a stored rule the app cannot read.
+    BadLocalRule,
     /// Any other SQLite failure.
     Sqlite(rusqlite::Error),
 }
@@ -119,6 +122,9 @@ impl fmt::Display for StoreError {
             Self::PublicDomainOnList => {
                 f.write_str("a public email domain goes on a sender list only as an address")
             }
+            Self::BadLocalRule => {
+                f.write_str("a local rule needs a sender address and a subject pattern")
+            }
             Self::Sqlite(error) => write!(f, "database error: {error}"),
         }
     }
@@ -142,7 +148,8 @@ impl std::error::Error for StoreError {
             | Self::BadHeaders
             | Self::UnknownEmail
             | Self::BadListValue
-            | Self::PublicDomainOnList => None,
+            | Self::PublicDomainOnList
+            | Self::BadLocalRule => None,
             Self::Random(_) => None,
         }
     }

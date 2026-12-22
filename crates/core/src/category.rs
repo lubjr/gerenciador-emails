@@ -34,6 +34,13 @@ impl Category {
             Self::Perigosos => "perigosos",
         }
     }
+
+    /// The category of a code, as [`code`](Self::code) writes it.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|category| category.code() == code)
+    }
 }
 
 /// What kind of email it is, so onboarding choices can become rules about
@@ -127,6 +134,14 @@ mod tests {
                 assert_eq!(both.kind, kind);
             }
         }
+    }
+
+    #[test]
+    fn a_category_reads_back_from_its_code() {
+        for category in Category::ALL {
+            assert_eq!(Category::from_code(category.code()), Some(category));
+        }
+        assert_eq!(Category::from_code("urgente"), None);
     }
 
     #[test]
