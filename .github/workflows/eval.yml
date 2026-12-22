@@ -41,6 +41,7 @@ jobs:
     name: AI eval (Vertex AI)
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
