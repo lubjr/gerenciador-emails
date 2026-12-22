@@ -15,14 +15,17 @@
 //!   provider is asked where the email is, and the move counts as done only
 //!   if it is in the folder the move goes to.
 //!
-//! A dropped connection or a sign-in request stops the queue with the move
-//! still pending, for the next round. A short wait asked by the provider is
-//! waited, then the move is sent again. Nothing here logs.
+//! The moves to send go up to 20 in one call (Graph's `$batch`), each
+//! answer handled on its own (M3-15). A dropped connection or a sign-in
+//! request stops the queue with the moves still pending, for the next
+//! round. A short wait asked by the provider is waited, then only the
+//! moves it held are sent again. Nothing here logs.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::time::Duration;
 
-use triador_connector_api::{ConnectorError, MailConnector, OffsetDateTime};
+use triador_connector_api::{ConnectorError, FolderId, MailConnector, MessageId, OffsetDateTime};
 use triador_store::Connection;
 use triador_store::mirror::AccountId;
 use triador_store::queue::{self, PendingMove, ProviderPlace};
@@ -58,7 +61,17 @@ pub struct QueueSummary {
     pub waits: u32,
 }
 
-/// Sends the pending moves of `account`, oldest first.
+/// The most moves sent in one call to the provider: one Graph `$batch`.
+pub const BATCH: u32 = 20;
+
+/// Sends the pending moves of `account`, oldest first, up to [`BATCH`] in
+/// one call to the provider (Arq 5.4).
+///
+/// Each move is checked against the delta first, as before; only those
+/// still in the folder they leave are sent. Each answer is handled on its
+/// own: done, dropped when the email is gone or the provider refuses it,
+/// or sent again after a short wait the provider asked for. A batch holds
+/// each email once, so two moves of the same email still run in order.
 ///
 /// `now` marks when each move ended. Run it after a sync round, so the
 /// place of each email is fresh.
@@ -70,57 +83,49 @@ pub async fn run_queue<C: MailConnector, S: Sleep>(
     now: OffsetDateTime,
 ) -> Result<QueueSummary, SyncError> {
     let mut summary = QueueSummary::default();
-    while let Some(pending) = queue::next_pending(connection, account)? {
-        match pending.place {
-            ProviderPlace::Destination => {
-                queue::finish_move(connection, pending.id, now)?;
-                summary.done += 1;
+    loop {
+        let pending = queue::pending_moves(connection, account, BATCH)?;
+        if pending.is_empty() {
+            return Ok(summary);
+        }
+        let mut emails = HashSet::new();
+        let mut to_send = Vec::new();
+        for pending in pending {
+            // A later move of an email already in the batch waits for the
+            // next one, from where this one leaves it.
+            if !emails.insert(pending.email.clone()) {
+                break;
             }
-            ProviderPlace::Elsewhere => {
-                queue::discard_move(connection, pending.id, now)?;
-                summary.discarded += 1;
-            }
-            ProviderPlace::Unknown => match where_now(connector, &pending).await? {
-                Some(true) => {
+            match pending.place {
+                ProviderPlace::Destination => {
                     queue::finish_move(connection, pending.id, now)?;
                     summary.done += 1;
                 }
-                Some(false) => {
+                ProviderPlace::Elsewhere => {
                     queue::discard_move(connection, pending.id, now)?;
                     summary.discarded += 1;
                 }
-                None => {
-                    queue::discard_move(connection, pending.id, now)?;
-                    summary.failed += 1;
-                }
-            },
-            ProviderPlace::Origin => {
-                let sent = send(connector, sleeper, &pending, &mut summary).await;
-                match sent {
-                    Ok(()) => {
+                ProviderPlace::Unknown => match where_now(connector, &pending).await? {
+                    Some(true) => {
                         queue::finish_move(connection, pending.id, now)?;
                         summary.done += 1;
                     }
-                    Err(ConnectorError::NotFound) => {
+                    Some(false) => {
                         queue::discard_move(connection, pending.id, now)?;
                         summary.discarded += 1;
                     }
-                    Err(
-                        error @ (ConnectorError::Offline
-                        | ConnectorError::RateLimited { .. }
-                        | ConnectorError::SignInNeeded),
-                    ) => return Err(error.into()),
-                    // The same error would come back every round and hold
-                    // every move after it.
-                    Err(_) => {
+                    None => {
                         queue::discard_move(connection, pending.id, now)?;
                         summary.failed += 1;
                     }
-                }
+                },
+                ProviderPlace::Origin => to_send.push(pending),
             }
         }
+        if !to_send.is_empty() {
+            send(connector, sleeper, connection, to_send, now, &mut summary).await?;
+        }
     }
-    Ok(summary)
 }
 
 /// Whether the provider has the email in the folder the move goes to,
@@ -145,29 +150,100 @@ async fn where_now<C: MailConnector>(
     }
 }
 
-/// Sends one move, waiting when the provider asks for a short wait.
+/// Sends the moves in one call, and handles each answer on its own. The
+/// moves the provider asked to wait for are sent again, alone, after a
+/// short wait; a long wait, a dropped connection or a sign-in request
+/// stops the queue with them still pending.
 async fn send<C: MailConnector, S: Sleep>(
     connector: &C,
     sleeper: &S,
-    pending: &PendingMove,
+    connection: &mut Connection,
+    mut waiting: Vec<PendingMove>,
+    now: OffsetDateTime,
     summary: &mut QueueSummary,
-) -> Result<(), ConnectorError> {
+) -> Result<(), SyncError> {
     let mut waits = 0;
     loop {
-        match connector
-            .move_message(&pending.email, &pending.destination)
-            .await
-        {
-            Ok(_) => return Ok(()),
+        let moves: Vec<(MessageId, FolderId)> = waiting
+            .iter()
+            .map(|pending| (pending.email.clone(), pending.destination.clone()))
+            .collect();
+        let answers = match connector.move_messages(&moves).await {
+            Ok(answers) if answers.len() == moves.len() => answers,
+            Ok(_) => {
+                return Err(SyncError::Provider(ConnectorError::Unexpected(
+                    "answers for a different number of moves".into(),
+                )));
+            }
             Err(ConnectorError::RateLimited {
                 retry_after: Some(wait),
             }) if wait <= LONGEST_WAIT && waits < TRIES_AFTER_A_WAIT => {
                 sleeper.sleep(wait).await;
                 waits += 1;
                 summary.waits += 1;
+                continue;
             }
-            Err(error) => return Err(error),
+            Err(
+                error @ (ConnectorError::Offline
+                | ConnectorError::RateLimited { .. }
+                | ConnectorError::SignInNeeded),
+            ) => return Err(error.into()),
+            // The same error would come back every round and hold every
+            // move after these.
+            Err(_) => {
+                for pending in waiting {
+                    queue::discard_move(connection, pending.id, now)?;
+                    summary.failed += 1;
+                }
+                return Ok(());
+            }
+        };
+        let mut again = Vec::new();
+        let mut longest: Option<Duration> = None;
+        let mut stop: Option<ConnectorError> = None;
+        for (pending, answer) in waiting.into_iter().zip(answers) {
+            match answer {
+                Ok(_) => {
+                    queue::finish_move(connection, pending.id, now)?;
+                    summary.done += 1;
+                }
+                Err(ConnectorError::NotFound) => {
+                    queue::discard_move(connection, pending.id, now)?;
+                    summary.discarded += 1;
+                }
+                Err(ConnectorError::RateLimited { retry_after }) => {
+                    match retry_after {
+                        Some(wait) if wait <= LONGEST_WAIT => {
+                            longest = longest.max(Some(wait));
+                        }
+                        _ => stop = Some(ConnectorError::RateLimited { retry_after }),
+                    }
+                    again.push(pending);
+                }
+                Err(error @ (ConnectorError::Offline | ConnectorError::SignInNeeded)) => {
+                    stop = Some(error);
+                }
+                Err(_) => {
+                    queue::discard_move(connection, pending.id, now)?;
+                    summary.failed += 1;
+                }
+            }
         }
+        if let Some(error) = stop {
+            return Err(error.into());
+        }
+        let Some(wait) = longest else {
+            return Ok(());
+        };
+        if waits >= TRIES_AFTER_A_WAIT {
+            return Err(SyncError::RateLimited {
+                retry_after: Some(wait),
+            });
+        }
+        sleeper.sleep(wait).await;
+        waits += 1;
+        summary.waits += 1;
+        waiting = again;
     }
 }
 

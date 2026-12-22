@@ -264,6 +264,45 @@ impl<T: TokenSource> OutlookConnector<T> {
         Ok(MoveOutcome::Moved)
     }
 
+    /// Moves each message to its folder through `$batch`, up to 20 moves a
+    /// call, and gives back one result per move, in the same order. Graph
+    /// waits and sends again only the moves it throttled; one it still
+    /// throttles comes back as [`ConnectorError::RateLimited`] in its own
+    /// place, and a gone message as [`ConnectorError::NotFound`].
+    ///
+    /// Unlike [`move_message`](Self::move_message), nothing is read first:
+    /// the queue already checked each message's folder by the delta, and
+    /// Graph leaves a message moved to the folder it is in where it is, so
+    /// a repeat moves nothing.
+    pub async fn move_messages(
+        &self,
+        moves: &[(MessageId, FolderId)],
+    ) -> ConnectorResult<Vec<ConnectorResult<MoveOutcome>>> {
+        if moves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let token = self.token().await?;
+        let requests: Vec<GraphRequest> = moves
+            .iter()
+            .map(|(message, folder)| {
+                GraphRequest::with_body(
+                    Method::POST,
+                    format!("me/messages/{}/move", segment(message.as_str())),
+                    json!({ "destinationId": folder.as_str() }),
+                )
+            })
+            .collect();
+        let answers = self
+            .graph
+            .send_batch(&token, &requests)
+            .await
+            .map_err(connector_error)?;
+        Ok(answers
+            .into_iter()
+            .map(|answer| answer.map(|_| MoveOutcome::Moved).map_err(connector_error))
+            .collect())
+    }
+
     /// Deletes `message` for good, without passing through Deleted Items.
     /// A repeat answers [`ConnectorError::NotFound`].
     #[cfg(feature = "permanent-delete")]
@@ -490,6 +529,13 @@ impl<T: TokenSource> MailConnector for OutlookConnector<T> {
         folder: &FolderId,
     ) -> ConnectorResult<MoveOutcome> {
         OutlookConnector::move_message(self, message, folder).await
+    }
+
+    async fn move_messages(
+        &self,
+        moves: &[(MessageId, FolderId)],
+    ) -> ConnectorResult<Vec<ConnectorResult<MoveOutcome>>> {
+        OutlookConnector::move_messages(self, moves).await
     }
 
     // The port asks for this method whenever its own feature is on, even in

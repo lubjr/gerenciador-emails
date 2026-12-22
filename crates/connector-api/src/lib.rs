@@ -104,6 +104,21 @@ pub trait MailConnector {
         folder: &FolderId,
     ) -> impl Future<Output = ConnectorResult<MoveOutcome>> + Send;
 
+    /// Moves each message of `moves` to its folder, in as few calls as the
+    /// provider allows, and gives back one result per move, in the same
+    /// order. A message that is gone gives [`ConnectorError::NotFound`] in
+    /// its own place, and a move the provider asked to wait for gives
+    /// [`ConnectorError::RateLimited`] there; the call fails as a whole only
+    /// when the provider could not be reached at all.
+    ///
+    /// Repeatable with no side effect: moving a message to the folder it is
+    /// already in leaves it there. The caller checks where each message is
+    /// before it asks, as the operation queue does with the delta.
+    fn move_messages(
+        &self,
+        moves: &[(MessageId, FolderId)],
+    ) -> impl Future<Output = ConnectorResult<Vec<ConnectorResult<MoveOutcome>>>> + Send;
+
     /// Deletes `message` for good, without passing through Deleted Items.
     ///
     /// Exists only with the `permanent-delete` build feature, which is off
