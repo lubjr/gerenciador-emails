@@ -15,6 +15,7 @@ use crate::cipher::StoreError;
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_mirror.sql"),
     include_str!("../migrations/0002_paused_organization.sql"),
+    include_str!("../migrations/0003_precedence.sql"),
 ];
 
 /// The schema version this build expects.

@@ -542,8 +542,8 @@ fn insert_email(
         .query_row(
             "INSERT INTO emails (account_id, provider_id, outlook_folder_id, shown_folder_id,
                  received_at, sender_name, sender_address, subject, size, has_attachments,
-                 web_link, list_unsubscribe, authentication_results, outside_tracked)
-             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 web_link, list_unsubscribe, precedence, authentication_results, outside_tracked)
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT (account_id, provider_id) DO NOTHING
              RETURNING id",
             params![
@@ -558,6 +558,7 @@ fn insert_email(
                 message.has_attachments,
                 message.web_link.expose(),
                 message.list_unsubscribe.expose().as_deref(),
+                message.precedence.expose().as_deref(),
                 authentication_results,
                 outside,
             ],

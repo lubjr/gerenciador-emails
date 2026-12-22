@@ -32,6 +32,8 @@ pub struct MessageDetails {
     pub size: Option<u64>,
     /// The `List-Unsubscribe` header, when there is one.
     pub list_unsubscribe: Sensitive<Option<String>>,
+    /// The `Precedence` header, such as `bulk` or `list`, when there is one.
+    pub precedence: Sensitive<Option<String>>,
     /// Every `Authentication-Results` header, in order.
     pub authentication_results: Sensitive<Vec<String>>,
 }

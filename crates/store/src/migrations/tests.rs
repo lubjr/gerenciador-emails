@@ -273,6 +273,27 @@ fn an_unfinished_organization_takes_its_cursor_from_the_inbox() {
     );
 }
 
+#[test]
+fn emails_mirrored_before_precedence_keep_their_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut connection = open(&dir.path().join("db"), Some(&key())).unwrap();
+    apply(&mut connection, &MIGRATIONS[..2]).unwrap();
+    let id = an_email(&connection, "Loja", "Oferta de teste");
+
+    apply(&mut connection, MIGRATIONS).unwrap();
+
+    assert_eq!(version(&connection) as usize, MIGRATIONS.len());
+    let (subject, precedence): (String, Option<String>) = connection
+        .query_row(
+            "SELECT subject, precedence FROM emails WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((subject.as_str(), precedence), ("Oferta de teste", None));
+    assert_eq!(found(&connection, "oferta"), [id]);
+}
+
 /// A migration on `main` is never edited. If this fails, put the change in
 /// a new migration and restore the old file.
 #[test]
@@ -286,7 +307,7 @@ fn released_migrations_are_never_edited() {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             })
     }
-    let released: [u64; 2] = [RELEASED_0001, RELEASED_0002];
+    let released: [u64; 3] = [RELEASED_0001, RELEASED_0002, RELEASED_0003];
     for (index, expected) in released.iter().enumerate() {
         assert_eq!(
             fingerprint(MIGRATIONS[index]),
@@ -299,3 +320,4 @@ fn released_migrations_are_never_edited() {
 
 const RELEASED_0001: u64 = 14970753380922793024;
 const RELEASED_0002: u64 = 2733855267720379748;
+const RELEASED_0003: u64 = 15332023379633679519;
