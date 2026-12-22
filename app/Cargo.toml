@@ -18,8 +18,10 @@ tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
 # The sync, without deleting for good: that feature stays off in the app.
+triador-ai = { path = "../crates/ai" }
 triador-connector-api = { path = "../crates/connector-api" }
 triador-connector-outlook = { path = "../crates/connector-outlook" }
+triador-core = { path = "../crates/core" }
 triador-store = { path = "../crates/store" }
 triador-sync = { path = "../crates/sync" }
 
@@ -32,7 +34,6 @@ tauri-plugin-single-instance = "2.5.5"
 tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["parsing"] }
 tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
-triador-core = { path = "../crates/core" }
 
 [lints]
 workspace = true

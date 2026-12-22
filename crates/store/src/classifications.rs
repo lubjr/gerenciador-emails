@@ -297,6 +297,150 @@ pub fn pending(
     .collect()
 }
 
+/// What the database keeps of an email, for the triage to read again. Its
+/// text is [`Sensitive`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredEmail {
+    /// The email at the provider.
+    pub id: MessageId,
+    /// The sender's display name, which can be empty.
+    pub sender_name: Sensitive<String>,
+    /// The sender's address.
+    pub sender_address: Sensitive<String>,
+    /// The subject.
+    pub subject: Sensitive<String>,
+    /// The body as the provider sent it.
+    pub body: Sensitive<String>,
+    /// Whether the body is HTML.
+    pub body_is_html: bool,
+    /// The `List-Unsubscribe` header, when there is one.
+    pub list_unsubscribe: Sensitive<Option<String>>,
+    /// The `Precedence` header, when there is one.
+    pub precedence: Sensitive<Option<String>>,
+    /// The `Authentication-Results` headers, in order.
+    pub authentication_results: Sensitive<Vec<String>>,
+}
+
+/// The emails of `ids` as the database keeps them, in the same order. An
+/// ID the database does not have is left out.
+pub fn stored_emails(
+    connection: &Connection,
+    account: AccountId,
+    ids: &[MessageId],
+) -> Result<Vec<StoredEmail>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT e.sender_name, e.sender_address, e.subject, b.content, b.is_html,
+                e.list_unsubscribe, e.precedence, e.authentication_results
+         FROM emails e JOIN bodies b ON b.email_id = e.id
+         WHERE e.account_id = ?1 AND e.provider_id = ?2",
+    )?;
+    let mut emails = Vec::with_capacity(ids.len());
+    for id in ids {
+        let row = statement
+            .query_row(params![account.0, id.as_str()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, bool>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, String>(7)?,
+                ))
+            })
+            .optional()?;
+        let Some((name, address, subject, body, is_html, unsubscribe, precedence, results)) = row
+        else {
+            continue;
+        };
+        let results: Vec<String> =
+            serde_json::from_str(&results).map_err(|_| StoreError::BadHeaders)?;
+        emails.push(StoredEmail {
+            id: id.clone(),
+            sender_name: Sensitive::new(name),
+            sender_address: Sensitive::new(address),
+            subject: Sensitive::new(subject),
+            body: Sensitive::new(body),
+            body_is_html: is_html,
+            list_unsubscribe: Sensitive::new(unsubscribe),
+            precedence: Sensitive::new(precedence),
+            authentication_results: Sensitive::new(results),
+        });
+    }
+    Ok(emails)
+}
+
+/// A sender of an email the triage kept in Importante, with what its
+/// authentication said, for the known senders of layer 1 (Arq 6.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportantSender {
+    /// The sender's display name, which can be empty.
+    pub name: Sensitive<String>,
+    /// The sender's address.
+    pub address: Sensitive<String>,
+    /// The `Authentication-Results` headers of that email.
+    pub authentication_results: Sensitive<Vec<String>>,
+}
+
+/// The senders of the emails of `account` classified as Importante, once
+/// per name, address and authentication.
+pub fn important_senders(
+    connection: &Connection,
+    account: AccountId,
+) -> Result<Vec<ImportantSender>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT DISTINCT e.sender_name, e.sender_address, e.authentication_results
+         FROM classifications c JOIN emails e ON e.id = c.email_id
+         WHERE e.account_id = ?1 AND c.category = 'importante'",
+    )?;
+    let rows = statement.query_map([account.0], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (name, address, results) = row?;
+        let results: Vec<String> =
+            serde_json::from_str(&results).map_err(|_| StoreError::BadHeaders)?;
+        Ok(ImportantSender {
+            name: Sensitive::new(name),
+            address: Sensitive::new(address),
+            authentication_results: Sensitive::new(results),
+        })
+    })
+    .collect()
+}
+
+/// How many emails of an account wait for the triage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waiting {
+    /// Pending, still shown in the inbox.
+    pub pending: u64,
+    /// Stopped by a configuration error.
+    pub stopped: u64,
+}
+
+/// How many emails of `account` wait for the triage.
+pub fn waiting(connection: &Connection, account: AccountId) -> Result<Waiting, StoreError> {
+    let (pending, stopped): (i64, i64) = connection.query_row(
+        "SELECT
+             count(*) FILTER (WHERE e.triage = 'pending' AND e.outside_tracked = 0
+                              AND f.role = 'inbox'),
+             count(*) FILTER (WHERE e.triage = 'stopped')
+         FROM emails e JOIN folders f ON f.id = e.shown_folder_id
+         WHERE e.account_id = ?1",
+        [account.0],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(Waiting {
+        pending: u64::try_from(pending).unwrap_or(0),
+        stopped: u64::try_from(stopped).unwrap_or(0),
+    })
+}
+
 /// Stops the triage of every pending email of `account` after a
 /// configuration error, such as a model the region does not have. Answers
 /// how many stopped.

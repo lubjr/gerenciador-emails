@@ -53,7 +53,14 @@ impl std::fmt::Debug for FakeClassifier {
     }
 }
 
+/// The model the fake says it is.
+pub const FAKE_MODEL: &str = "ia-falsa";
+
 impl Classifier for FakeClassifier {
+    fn model(&self) -> &str {
+        FAKE_MODEL
+    }
+
     async fn classify(&self, input: &Input) -> Result<Classification, ClassifyError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         *self

@@ -206,6 +206,10 @@ impl std::fmt::Debug for GeminiClassifier {
 }
 
 impl Classifier for GeminiClassifier {
+    fn model(&self) -> &str {
+        self.model
+    }
+
     async fn classify(&self, input: &Input) -> Result<Classification, ClassifyError> {
         let body = serde_json::to_vec(&request(input, self.thinking, self.safety))
             .map_err(|_| ClassifyError::Unexpected("the request could not be built".into()))?;

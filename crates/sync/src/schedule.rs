@@ -24,10 +24,13 @@ use triador_store::Connection;
 use triador_store::first_organization;
 use triador_store::mirror::AccountId;
 
-use crate::first_organization::{Triage, organize};
+use triador_ai::Classifier;
+
+use crate::first_organization::organize;
 use crate::folders::{FolderNames, prepare_folders};
 use crate::queue::{Sleep, run_queue};
 use crate::round::{SyncError, sync_folders};
+use crate::triage::{Triage, TriageSummary, retry_pending};
 
 /// The time port: the current time and a way to wait.
 pub trait Clock: Sleep {
@@ -128,6 +131,8 @@ pub struct RoundReport {
     /// New emails whose details failed on their own and stay out of the
     /// mirror.
     pub failed_details: u32,
+    /// What the triage did, pending emails tried again included.
+    pub triage: TriageSummary,
 }
 
 /// What the app tells the scheduler.
@@ -172,6 +177,8 @@ pub struct SchedulerState {
     /// New emails left out of the mirror since the app started, because
     /// their details failed on their own.
     pub failed_details: u64,
+    /// What the triage did in the last round that ended well.
+    pub last_triage: TriageSummary,
 }
 
 /// What the app keeps to steer a running scheduler.
@@ -248,6 +255,7 @@ impl<R: Round, K: Clock> Scheduler<R, K> {
                 Ok(report) => {
                     state.rounds_done += 1;
                     state.failed_details += u64::from(report.failed_details);
+                    state.last_triage = report.triage;
                     state.last_stop = None;
                     retries = 0;
                 }
@@ -381,13 +389,14 @@ fn stop_of(error: &SyncError) -> LastStop {
     }
 }
 
-/// The round the app runs: the folders checked, the first organization
-/// while it has not finished, every followed folder read, then the queue.
-pub struct MailRound<C, T, K> {
+/// The round the app runs: the folders checked, the pending emails tried
+/// again, the first organization while it has not finished, every followed
+/// folder read, then the queue.
+pub struct MailRound<C, A, K> {
     /// The mail provider.
     pub connector: C,
-    /// The sorting of the first organization.
-    pub triage: T,
+    /// The triage, with the AI `A` and the clock to wait after a 429.
+    pub triage: Triage<A, K>,
     /// The time port, also used to wait on the provider.
     pub clock: K,
     /// The app's database.
@@ -400,10 +409,10 @@ pub struct MailRound<C, T, K> {
     pub first_organization_days: u32,
 }
 
-impl<C, T, K> Round for MailRound<C, T, K>
+impl<C, A, K> Round for MailRound<C, A, K>
 where
     C: MailConnector + Send + Sync,
-    T: Triage + Send + Sync,
+    A: Classifier + Send + Sync,
     K: Clock + Send + Sync,
 {
     async fn run(&mut self) -> Result<RoundReport, SyncError> {
@@ -415,6 +424,9 @@ where
             &self.names,
         )
         .await?;
+        // The pending emails go before the new ones (M3-13).
+        self.triage.start_round(&self.connection, self.account)?;
+        let retried = retry_pending(&self.triage, &mut self.connection, self.account, now).await?;
         let organized = organize(
             &self.connector,
             &self.triage,
@@ -428,8 +440,16 @@ where
         // organization, not over its whole history.
         let since = first_organization::progress(&self.connection, self.account)?
             .map(|progress| progress.since);
-        let synced =
-            sync_folders(&self.connector, &mut self.connection, self.account, since).await?;
+        let synced = sync_folders(
+            &self.connector,
+            &self.triage,
+            &mut self.connection,
+            self.account,
+            since,
+            self.clock.now(),
+        )
+        .await?;
+        self.triage.finish_round(&self.connection, self.account)?;
         run_queue(
             &self.connector,
             &self.clock,
@@ -444,7 +464,13 @@ where
             .map(|(_, folder)| folder.failed_details)
             .sum::<u32>()
             + organized.failed_details;
-        Ok(RoundReport { failed_details })
+        let mut triage = retried;
+        triage.add(organized.triage);
+        triage.add(synced.triage);
+        Ok(RoundReport {
+            failed_details,
+            triage,
+        })
     }
 }
 

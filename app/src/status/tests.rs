@@ -3,7 +3,10 @@
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use triador_connector_api::{Body, DeltaCursor, FolderId, MessageDetails, MessageId, Sender};
+use triador_core::category::{Category, EmailKind};
 use triador_core::sensitive::Sensitive;
+use triador_core::triage::{Decision, Layer};
+use triador_store::classifications::Classified;
 use triador_store::mirror::Page;
 use triador_store::{DatabaseKey, migrate, open};
 
@@ -67,7 +70,18 @@ fn database(dir: &tempfile::TempDir) -> (Connection, AccountId) {
         &mut connection,
         account,
         &page,
-        &[(MessageId::new("m2"), FolderRole::Promotions)],
+        &[Classified {
+            email: MessageId::new("m2"),
+            decision: Decision {
+                category: Category::PromocoesEAvisos,
+                layer: Layer::Lists,
+                confidence: None,
+                reason: "Lista inventada".to_owned(),
+                kind: EmailKind::Promocao,
+                code: false,
+            },
+            ai: None,
+        }],
         at(),
     )
     .unwrap();
@@ -84,6 +98,7 @@ fn the_status_has_the_counts_the_progress_and_the_scheduler_state() {
         last_stop: Some(LastStop::Offline),
         waiting_for_sign_in: false,
         failed_details: 2,
+        ..SchedulerState::default()
     };
 
     let status = read(&connection, Some(account), scheduler).unwrap();
@@ -107,6 +122,8 @@ fn the_status_has_the_counts_the_progress_and_the_scheduler_state() {
         })
     );
     assert_eq!(status.pending_moves, 1);
+    // m1 and m3 wait for the triage; m2 was sorted.
+    assert_eq!((status.pending_triage, status.stopped_triage), (2, 0));
     assert_eq!((status.rounds_done, status.rounds_stopped), (4, 1));
     assert_eq!(status.last_stop, Some("offline"));
     assert_eq!(status.failed_details, 2);

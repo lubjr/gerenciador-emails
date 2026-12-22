@@ -88,9 +88,11 @@ impl Setup {
     fn round(&mut self) -> Result<RoundSummary, SyncError> {
         block_on(sync_folders(
             &self.mailbox,
+            &crate::triage::untouched(),
             &mut self.connection,
             self.account,
             None,
+            triador_connector_api::OffsetDateTime::UNIX_EPOCH,
         ))
     }
 
@@ -172,7 +174,15 @@ fn a_round_dropped_in_the_middle_and_started_again_ends_the_same() {
     setup.mailbox.stall_at(4);
 
     {
-        let round = sync_folders(&setup.mailbox, &mut setup.connection, setup.account, None);
+        let triage = crate::triage::untouched();
+        let round = sync_folders(
+            &setup.mailbox,
+            &triage,
+            &mut setup.connection,
+            setup.account,
+            None,
+            triador_connector_api::OffsetDateTime::UNIX_EPOCH,
+        );
         let mut round = pin!(round);
         let poll = round.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         assert!(poll.is_pending(), "the round waits on the stalled call");

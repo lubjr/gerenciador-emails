@@ -97,9 +97,11 @@ impl Setup {
     fn round(&mut self) {
         block_on(sync_folders(
             &self.mailbox,
+            &crate::triage::untouched(),
             &mut self.connection,
             self.account,
             None,
+            triador_connector_api::OffsetDateTime::UNIX_EPOCH,
         ))
         .unwrap();
     }

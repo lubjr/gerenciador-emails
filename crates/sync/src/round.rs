@@ -14,13 +14,18 @@ use std::error::Error;
 use std::fmt;
 use std::time::Duration;
 
+use triador_ai::Classifier;
 use triador_connector_api::{
     ConnectorError, DeltaCursor, FolderId, MailConnector, MessageChange, MessageDetails, MessageId,
     OffsetDateTime,
 };
+use triador_store::classifications::{self, Classified};
 use triador_store::first_organization;
 use triador_store::mirror::{self, AccountId, FolderRole, Page};
 use triador_store::{Connection, StoreError};
+
+use crate::queue::Sleep;
+use crate::triage::{Engine, ToSort, Triage, TriageSummary};
 
 /// What a round did, in counts only.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,6 +41,8 @@ pub struct RoundSummary {
     /// running and reads and sorts it. A paused one leaves it to the round
     /// for the emails that arrived since it started.
     pub inbox_left_to_first_organization: bool,
+    /// What the triage did with the inbox's new emails.
+    pub triage: TriageSummary,
 }
 
 /// What a round did in one folder, in counts only.
@@ -136,17 +143,26 @@ impl From<ConnectorError> for SyncError {
 /// of the first organization. A stored cursor already carries its limit.
 ///
 /// While the first organization runs, the inbox is left to it, so no
-/// email there goes in without being sorted.
+/// email there goes in without being sorted. Otherwise each inbox page
+/// goes in with the classifications of its new emails and their moves
+/// (M3-13); what the triage could not finish stays pending.
 ///
 /// The round stops at the first error that stops the provider or the
 /// database, with every page before it saved. A folder the provider no
 /// longer has is skipped and listed in [`RoundSummary::gone`].
-pub async fn sync_folders<C: MailConnector>(
+pub async fn sync_folders<C, A, S>(
     connector: &C,
+    triage: &Triage<A, S>,
     connection: &mut Connection,
     account: AccountId,
     since: Option<OffsetDateTime>,
-) -> Result<RoundSummary, SyncError> {
+    now: OffsetDateTime,
+) -> Result<RoundSummary, SyncError>
+where
+    C: MailConnector,
+    A: Classifier + Sync,
+    S: Sleep + Sync,
+{
     let mut summary = RoundSummary::default();
     let first_organization_runs = first_organization::holds_the_inbox(connection, account)?;
     // A paused first organization keeps the inbox's older emails: the inbox
@@ -167,13 +183,18 @@ pub async fn sync_folders<C: MailConnector>(
         };
         let mut reader = FolderReader {
             connector,
+            triage,
             connection: &mut *connection,
             account,
             role,
             folder,
             since,
+            now,
+            sorted: TriageSummary::default(),
         };
-        match reader.sync().await {
+        let result = reader.sync().await;
+        summary.triage.add(reader.sorted);
+        match result {
             Ok(folder) => summary.folders.push((role, folder)),
             Err(Stop::Gone) => summary.gone.push(role),
             Err(Stop::Round(error)) => return Err(error),
@@ -211,16 +232,24 @@ impl From<ConnectorError> for Stop {
     }
 }
 
-struct FolderReader<'a, C> {
+struct FolderReader<'a, C, A, S> {
     connector: &'a C,
+    triage: &'a Triage<A, S>,
     connection: &'a mut Connection,
     account: AccountId,
     role: FolderRole,
     folder: FolderId,
     since: Option<OffsetDateTime>,
+    now: OffsetDateTime,
+    sorted: TriageSummary,
 }
 
-impl<C: MailConnector> FolderReader<'_, C> {
+impl<C, A, S> FolderReader<'_, C, A, S>
+where
+    C: MailConnector,
+    A: Classifier + Sync,
+    S: Sleep + Sync,
+{
     async fn sync(&mut self) -> Result<FolderSummary, Stop> {
         let mut summary = FolderSummary::default();
         let stored = mirror::cursor(self.connection, self.account, self.role)?;
@@ -249,7 +278,14 @@ impl<C: MailConnector> FolderReader<'_, C> {
                 .read_changes(&self.folder, cursor, since)
                 .await?;
             let new_messages = self.new_details(&page.changes, summary).await?;
-            self.save(new_messages, page.changes, page.cursor.clone(), summary)?;
+            let classified = self.sort(&new_messages).await?;
+            self.save(
+                new_messages,
+                page.changes,
+                page.cursor.clone(),
+                &classified,
+                summary,
+            )?;
             if !page.has_more {
                 return Ok(());
             }
@@ -283,9 +319,10 @@ impl<C: MailConnector> FolderReader<'_, C> {
                 };
             }
             let new_messages = self.new_details(&page.changes, summary).await?;
+            let classified = self.sort(&new_messages).await?;
             if page.has_more {
                 let keep = expired.clone().unwrap_or_else(|| page.cursor.clone());
-                self.save(new_messages, page.changes, keep, summary)?;
+                self.save(new_messages, page.changes, keep, &classified, summary)?;
                 cursor = Some(page.cursor);
                 continue;
             }
@@ -296,9 +333,36 @@ impl<C: MailConnector> FolderReader<'_, C> {
                 &still_there,
                 self.since,
             )?;
-            self.save(new_messages, page.changes, page.cursor, summary)?;
+            self.save(
+                new_messages,
+                page.changes,
+                page.cursor,
+                &classified,
+                summary,
+            )?;
             return Ok(());
         }
+    }
+
+    /// The triage of the page's new emails that arrived in the inbox. The
+    /// other folders' emails, and the inbox's while the first organization
+    /// holds it, are not sorted here.
+    async fn sort(&mut self, new_messages: &[MessageDetails]) -> Result<Vec<Classified>, Stop> {
+        if self.role != FolderRole::Inbox {
+            return Ok(Vec::new());
+        }
+        let emails: Vec<ToSort> = new_messages
+            .iter()
+            .filter(|email| email.folder == self.folder)
+            .map(ToSort::from_details)
+            .collect();
+        if emails.is_empty() {
+            return Ok(Vec::new());
+        }
+        let engine = Engine::load(self.connection, self.account)?;
+        let sorted = self.triage.sort(&engine, emails).await;
+        self.sorted.add(sorted.summary);
+        Ok(sorted.classified)
     }
 
     async fn new_details(
@@ -319,6 +383,7 @@ impl<C: MailConnector> FolderReader<'_, C> {
         new_messages: Vec<MessageDetails>,
         changes: Vec<MessageChange>,
         cursor: DeltaCursor,
+        classified: &[Classified],
         summary: &mut FolderSummary,
     ) -> Result<(), Stop> {
         let page = Page {
@@ -327,7 +392,8 @@ impl<C: MailConnector> FolderReader<'_, C> {
             changes,
             cursor,
         };
-        let saved = mirror::apply_page(self.connection, self.account, &page)?;
+        let (saved, _) =
+            classifications::save_page(self.connection, self.account, &page, classified, self.now)?;
         summary.pages += 1;
         summary.added += saved.added;
         summary.moved += saved.moved;

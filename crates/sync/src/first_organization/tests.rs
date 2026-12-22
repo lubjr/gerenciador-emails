@@ -8,10 +8,13 @@ use std::task::{Context, Poll, Waker};
 use triador_connector_api::{FolderId, MessageId};
 use triador_store::{DatabaseKey, migrate, open};
 
+use triador_ai::{Category, Classification, ClassifyError, EmailKind, Input, TokenUsage};
+
 use super::*;
 use crate::fake_mailbox::{FakeMailbox, invented_email};
 use crate::queue::{QueueSummary, Sleep, run_queue};
 use crate::round::sync_folders;
+use crate::triage::{NoAi, TriageSettings};
 
 fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
@@ -39,9 +42,10 @@ fn days_ago(days: u64, hours: u64) -> OffsetDateTime {
 
 const DAY_OF: fn(&str) -> u64 = |id| id.trim_start_matches("day-").parse().unwrap();
 
-/// Records each email it sorts and its progress at that moment, and sends
-/// every third one to Promoções e avisos. It can pause the organization
-/// after a number of emails, through a connection of its own.
+/// The AI of the tests: it records each email it is asked about and the
+/// progress at that moment, and sends every third one to Promoções e
+/// avisos, the others to Importante. It can pause the organization after a
+/// number of emails, through a connection of its own.
 struct Recorder {
     seen: Mutex<Vec<MessageId>>,
     every_third_to_promotions: bool,
@@ -51,11 +55,20 @@ struct Recorder {
     progress: Mutex<Vec<u64>>,
 }
 
-impl Triage for Recorder {
-    async fn place(&self, email: &MessageDetails) -> Option<FolderRole> {
+impl Classifier for Recorder {
+    fn model(&self) -> &str {
+        "gravador"
+    }
+
+    async fn classify(&self, input: &Input) -> Result<Classification, ClassifyError> {
+        let id = input
+            .subject()
+            .expose()
+            .trim_start_matches("Assunto inventado ")
+            .to_owned();
         let count = {
             let mut seen = self.seen.lock().unwrap();
-            seen.push(email.id.clone());
+            seen.push(MessageId::new(id));
             seen.len()
         };
         let side = self.side.lock().unwrap();
@@ -67,7 +80,32 @@ impl Triage for Recorder {
         if self.pause_after == Some(count) {
             first_organization::pause(&side, self.account).unwrap();
         }
-        (self.every_third_to_promotions && count % 3 == 0).then_some(FolderRole::Promotions)
+        let to_promotions = self.every_third_to_promotions && count % 3 == 0;
+        Ok(Classification {
+            category: if to_promotions {
+                Category::PromocoesEAvisos
+            } else {
+                Category::Importante
+            },
+            confidence: 0.95,
+            reason: "Motivo inventado".into(),
+            kind: EmailKind::Outro,
+            fallback: None,
+            usage: TokenUsage {
+                input: 100,
+                output: 10,
+                thinking: 0,
+            },
+        })
+    }
+}
+
+/// One call at a time, so the order of the calls is the order of the
+/// emails.
+fn one_at_a_time() -> TriageSettings {
+    TriageSettings {
+        concurrency: 1,
+        ..TriageSettings::default()
     }
 }
 
@@ -132,10 +170,11 @@ impl Setup {
         }
     }
 
-    fn organize<T: Triage>(&mut self, triage: &T) -> Result<OrganizationRun, SyncError> {
+    fn organize(&mut self, ai: &Recorder) -> Result<OrganizationRun, SyncError> {
+        let triage = Triage::new(ai, NoWait, one_at_a_time());
         block_on(organize(
             &self.mailbox,
-            triage,
+            &triage,
             &mut self.connection,
             self.account,
             now(),
@@ -284,13 +323,7 @@ fn an_email_arriving_during_the_organization_comes_in_by_the_delta() {
         .deliver(invented_email("arrived", &setup.mailbox.inbox(), now()));
     first_organization::resume(&setup.connection, setup.account).unwrap();
     let run = setup.organize(&pausing).unwrap();
-    let round = block_on(sync_folders(
-        &setup.mailbox,
-        &mut setup.connection,
-        setup.account,
-        None,
-    ))
-    .unwrap();
+    let round = round(&mut setup);
 
     // The first read was a snapshot of the 30 days; the arrival is the
     // next change of the same delta, read by the round that follows.
@@ -305,12 +338,17 @@ fn an_email_arriving_during_the_organization_comes_in_by_the_delta() {
     assert_eq!(setup.rows(), (31, 31));
 }
 
+/// A round whose triage sorts nothing, so only the organization's
+/// recorder sees the emails it sorts.
 fn round(setup: &mut Setup) -> crate::round::RoundSummary {
+    let triage = Triage::<NoAi, _>::keep_pending(NoWait);
     block_on(sync_folders(
         &setup.mailbox,
+        &triage,
         &mut setup.connection,
         setup.account,
         None,
+        now(),
     ))
     .unwrap()
 }
@@ -416,7 +454,8 @@ fn without_the_inbox_saved_nothing_starts() {
         .execute_batch("DELETE FROM folders WHERE role = 'inbox'")
         .unwrap();
 
-    let result = setup.organize(&KeepInInbox);
+    let ai = setup.recorder(false, None);
+    let result = setup.organize(&ai);
 
     assert!(matches!(
         result,
