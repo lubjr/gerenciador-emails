@@ -86,6 +86,9 @@ pub enum StoreError {
     BadHeaders,
     /// The email is not in a followed folder the app shows.
     UnknownEmail,
+    /// A value for a sender list that is neither an address nor a domain,
+    /// or a stored list entry the app cannot read.
+    BadListValue,
     /// Any other SQLite failure.
     Sqlite(rusqlite::Error),
 }
@@ -109,6 +112,7 @@ impl fmt::Display for StoreError {
             Self::BadSize => f.write_str("a message size is too large to keep"),
             Self::BadHeaders => f.write_str("a message's headers could not be kept"),
             Self::UnknownEmail => f.write_str("the email is not in a folder the app shows"),
+            Self::BadListValue => f.write_str("a sender list value is not an address or a domain"),
             Self::Sqlite(error) => write!(f, "database error: {error}"),
         }
     }
@@ -130,7 +134,8 @@ impl std::error::Error for StoreError {
             | Self::BadDate
             | Self::BadSize
             | Self::BadHeaders
-            | Self::UnknownEmail => None,
+            | Self::UnknownEmail
+            | Self::BadListValue => None,
             Self::Random(_) => None,
         }
     }
