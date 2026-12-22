@@ -7,6 +7,7 @@
 mod auth;
 pub(crate) mod domain;
 mod html;
+mod style;
 
 pub use auth::{Authentication, Check, Status};
 
