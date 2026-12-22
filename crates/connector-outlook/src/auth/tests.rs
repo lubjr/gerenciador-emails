@@ -118,6 +118,63 @@ async fn sign_in_page_asks_for_the_exact_scopes_with_pkce() {
 }
 
 #[tokio::test]
+async fn the_verifier_sent_with_the_code_matches_the_challenge_of_the_sign_in_page() {
+    let server = MockServer::start().await;
+    let seen = Arc::new(Mutex::new(None));
+    let record = Arc::clone(&seen);
+    let open = move |url: &Url| {
+        *record.lock().unwrap() = Some(url.clone());
+        browser("code-one", None)(url)
+    };
+    Mock::given(method("POST"))
+        .and(path(TOKEN_PATH))
+        .respond_with(tokens("access-one", "refresh-one", 3600))
+        .mount(&server)
+        .await;
+
+    sign_in(
+        &config(&server),
+        RefreshTokenVault::new(&store()).unwrap(),
+        open,
+    )
+    .await
+    .unwrap();
+
+    let url = seen.lock().unwrap().clone().unwrap();
+    let page: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    let requests = server.received_requests().await.unwrap();
+    let form: std::collections::HashMap<String, String> =
+        url::form_urlencoded::parse(&requests[0].body)
+            .into_owned()
+            .collect();
+    let verifier = tokens::Secret::new(form["code_verifier"].clone());
+    assert_eq!(page["code_challenge"], tokens::challenge(&verifier));
+    assert_eq!(page["response_type"], "code");
+    assert_eq!(page["client_id"], "test-client");
+    assert_eq!(form["redirect_uri"], page["redirect_uri"]);
+    assert_eq!(form["code"], "code-one");
+    assert!(page["state"].len() >= 22);
+}
+
+#[tokio::test]
+async fn an_answer_that_is_not_a_token_never_shows_its_body() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(TOKEN_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string("access_token=segredo-inventado"))
+        .mount(&server)
+        .await;
+
+    let result = Session::resume(&config(&server), vault_with_saved_token()).await;
+
+    let Err(error) = result else {
+        panic!("a body that is not JSON was taken as a token");
+    };
+    assert!(matches!(error, AuthError::BadTokenAnswer(_)));
+    assert!(!error.to_string().contains("segredo"), "{error}");
+}
+
+#[tokio::test]
 async fn sign_in_exchanges_the_code_and_keeps_the_refresh_token() {
     let server = MockServer::start().await;
     let store = store();

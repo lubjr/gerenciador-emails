@@ -7,6 +7,7 @@
 
 mod http;
 mod loopback;
+mod tokens;
 mod vault;
 
 use std::fmt;
@@ -15,16 +16,13 @@ use std::time::{Duration, Instant};
 
 use keyring_core::CredentialStore;
 
-use oauth2::basic::{BasicClient, BasicRequestTokenError, BasicTokenResponse};
-use oauth2::{
-    AccessToken, AuthType, AuthUrl, ClientId, CsrfToken, EndpointNotSet, EndpointSet,
-    PkceCodeChallenge, RedirectUrl, RefreshToken, RequestTokenError, Scope, TokenResponse,
-    TokenUrl,
-};
 use serde::Deserialize;
 use url::Url;
 
+use http::TokenAnswer;
 use loopback::Loopback;
+use tokens::Secret;
+pub use tokens::{AccessToken, RefreshToken};
 pub use vault::RefreshTokenVault;
 
 /// Exactly what the app asks for, and nothing else (RNF05).
@@ -103,37 +101,83 @@ impl fmt::Display for AuthError {
 
 impl std::error::Error for AuthError {}
 
-impl From<BasicRequestTokenError<reqwest::Error>> for AuthError {
-    fn from(error: BasicRequestTokenError<reqwest::Error>) -> Self {
-        match error {
-            // Only the error code: the description may echo the request.
-            RequestTokenError::ServerResponse(response) => {
-                Self::TokenRefused(response.error().to_string())
-            }
-            RequestTokenError::Request(error) => {
-                Self::TokenUnreachable(error.without_url().to_string())
-            }
-            // Not the body: it may hold a token.
-            RequestTokenError::Parse(..) => Self::BadTokenAnswer("not a token answer".into()),
-            RequestTokenError::Other(reason) => Self::BadTokenAnswer(reason),
-        }
-    }
+/// Where the sign-in page and the token endpoint are, for one client.
+#[derive(Clone)]
+struct Client {
+    client_id: String,
+    authorize: Url,
+    token: Url,
 }
-
-type Client = BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 
 fn oauth_client(config: &AuthConfig) -> Result<Client, AuthError> {
     let endpoint = |path: &str| {
         config
             .authority
             .join(path)
-            .map(|url| url.to_string())
             .map_err(|_| AuthError::InvalidAuthority)
     };
-    Ok(BasicClient::new(ClientId::new(config.client_id.clone()))
-        .set_auth_type(AuthType::RequestBody)
-        .set_auth_uri(AuthUrl::new(endpoint("oauth2/v2.0/authorize")?).expect("joined URL"))
-        .set_token_uri(TokenUrl::new(endpoint("oauth2/v2.0/token")?).expect("joined URL")))
+    Ok(Client {
+        client_id: config.client_id.clone(),
+        authorize: endpoint("oauth2/v2.0/authorize")?,
+        token: endpoint("oauth2/v2.0/token")?,
+    })
+}
+
+impl Client {
+    /// The sign-in page's address for this sign-in (RFC 6749 4.1.1, RFC
+    /// 7636 4.3).
+    fn authorize_url(&self, redirect: &str, state: &Secret, verifier: &Secret) -> Url {
+        let mut url = self.authorize.clone();
+        url.query_pairs_mut()
+            .append_pair("response_type", "code")
+            .append_pair("client_id", &self.client_id)
+            .append_pair("state", state.secret())
+            .append_pair("code_challenge", &tokens::challenge(verifier))
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("redirect_uri", redirect)
+            .append_pair("scope", &SCOPES.join(" "));
+        url
+    }
+
+    /// Trades the code from the sign-in page for tokens (RFC 6749 4.1.3).
+    async fn exchange_code(
+        &self,
+        http: &reqwest::Client,
+        code: &Secret,
+        redirect: &str,
+        verifier: &Secret,
+    ) -> Result<TokenAnswer, AuthError> {
+        http::request_token(
+            http,
+            &self.token,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", code.secret()),
+                ("redirect_uri", redirect),
+                ("client_id", &self.client_id),
+                ("code_verifier", verifier.secret()),
+            ],
+        )
+        .await
+    }
+
+    /// Gets a new access token with the refresh token (RFC 6749 6).
+    async fn exchange_refresh_token(
+        &self,
+        http: &reqwest::Client,
+        refresh: &RefreshToken,
+    ) -> Result<TokenAnswer, AuthError> {
+        http::request_token(
+            http,
+            &self.token,
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh.secret()),
+                ("client_id", &self.client_id),
+            ],
+        )
+        .await
+    }
 }
 
 /// Opens `url` in the default browser.
@@ -150,14 +194,11 @@ pub async fn sign_in(
     open: impl FnOnce(&Url) -> std::io::Result<()>,
 ) -> Result<Session, AuthError> {
     let loopback = Loopback::bind().await?;
-    let redirect = RedirectUrl::new(loopback.redirect_uri()?).expect("loopback URL is valid");
-    let client = oauth_client(config)?.set_redirect_uri(redirect);
-    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-    let (url, state) = client
-        .authorize_url(CsrfToken::new_random)
-        .add_scopes(SCOPES.map(|scope| Scope::new(scope.into())))
-        .set_pkce_challenge(challenge)
-        .url();
+    let redirect = loopback.redirect_uri()?;
+    let client = oauth_client(config)?;
+    let state = Secret::random().map_err(AuthError::Io)?;
+    let verifier = Secret::random().map_err(AuthError::Io)?;
+    let url = client.authorize_url(&redirect, &state, &verifier);
 
     tracing::info!("sign-in started");
     open(&url).map_err(AuthError::Io)?;
@@ -167,11 +208,9 @@ pub async fn sign_in(
 
     let http = http::client();
     let response = client
-        .exchange_code(code)
-        .set_pkce_verifier(verifier)
-        .request_async(&http::send(&http))
+        .exchange_code(&http, &code, &redirect, &verifier)
         .await?;
-    let session = Session::start(client, http, vault, &response, None)?;
+    let session = Session::start(client, http, vault, response, None)?;
     tracing::info!("signed in");
     Ok(session)
 }
@@ -193,11 +232,8 @@ impl Session {
         let refresh = vault.load()?.ok_or(AuthError::NotSignedIn)?;
         let client = oauth_client(config)?;
         let http = http::client();
-        let response = client
-            .exchange_refresh_token(&refresh)
-            .request_async(&http::send(&http))
-            .await?;
-        Self::start(client, http, vault, &response, Some(refresh))
+        let response = client.exchange_refresh_token(&http, &refresh).await?;
+        Self::start(client, http, vault, response, Some(refresh))
     }
 
     /// `previous` is the refresh token just used, kept when Microsoft does
@@ -206,13 +242,13 @@ impl Session {
         client: Client,
         http: reqwest::Client,
         vault: RefreshTokenVault,
-        response: &BasicTokenResponse,
+        response: TokenAnswer,
         previous: Option<RefreshToken>,
     ) -> Result<Self, AuthError> {
-        let refresh = match response.refresh_token() {
+        let refresh = match response.refresh {
             Some(refresh) => {
-                vault.save(refresh)?;
-                refresh.clone()
+                vault.save(&refresh)?;
+                refresh
             }
             None => previous
                 .ok_or_else(|| AuthError::BadTokenAnswer("no refresh token was returned".into()))?,
@@ -221,9 +257,9 @@ impl Session {
             client,
             http,
             vault,
-            access: response.access_token().clone(),
+            expires_at: expiry(response.expires_in),
+            access: response.access,
             refresh,
-            expires_at: expiry(response),
         })
     }
 
@@ -232,24 +268,23 @@ impl Session {
         if Instant::now() + REFRESH_MARGIN >= self.expires_at {
             let response = self
                 .client
-                .exchange_refresh_token(&self.refresh)
-                .request_async(&http::send(&self.http))
+                .exchange_refresh_token(&self.http, &self.refresh)
                 .await?;
             // Microsoft may rotate the refresh token: keep the newest.
-            if let Some(refresh) = response.refresh_token() {
-                self.vault.save(refresh)?;
-                self.refresh = refresh.clone();
+            if let Some(refresh) = response.refresh {
+                self.vault.save(&refresh)?;
+                self.refresh = refresh;
             }
-            self.access = response.access_token().clone();
-            self.expires_at = expiry(&response);
+            self.access = response.access;
+            self.expires_at = expiry(response.expires_in);
             tracing::info!("access token refreshed");
         }
         Ok(&self.access)
     }
 }
 
-fn expiry(response: &BasicTokenResponse) -> Instant {
-    Instant::now() + response.expires_in().unwrap_or_default()
+fn expiry(expires_in: Option<Duration>) -> Instant {
+    Instant::now() + expires_in.unwrap_or_default()
 }
 
 /// The account saved by an earlier sign-in, picked up on first use.

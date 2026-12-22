@@ -11,7 +11,7 @@ mod retry;
 
 use std::time::Duration;
 
-use oauth2::AccessToken;
+use crate::auth::AccessToken;
 use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;

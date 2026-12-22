@@ -7,8 +7,8 @@ use time::format_description::well_known::Rfc3339;
 use triador_connector_api::{Body, FolderId, MessageDetails, MessageId, Sender};
 use triador_core::sensitive::Sensitive;
 
+use crate::auth::AccessToken;
 use crate::graph::{GraphClient, GraphError, GraphRequest, segment};
-use oauth2::AccessToken;
 
 /// The message size property (`PR_MESSAGE_SIZE`, tag `0x0E08`), which Graph
 /// only gives as an extended property (P9). Graph writes it back as

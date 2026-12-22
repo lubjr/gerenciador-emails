@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
+use super::tokens::RefreshToken;
 use keyring_core::{CredentialStore, Entry};
-use oauth2::RefreshToken;
 
 use super::AuthError;
 
