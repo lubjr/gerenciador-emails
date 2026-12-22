@@ -15,6 +15,15 @@ ignore = [
     # no login (M1-02). Revisar no início do M2: PKCE próprio ou uma oauth2
     # sem chrono. Nosso código não usa chrono direto; para datas, time ou jiff.
     { id = "RUSTSEC-2026-0543", reason = "chrono sem manutenção, vem pela oauth2; revisar no M2" },
+    # zvariant, zbus_names e zvariant_derive estão sem manutenção (aviso de
+    # abandono, não de vulnerabilidade). Vêm do zbus, que o
+    # tauri-plugin-single-instance usa só no Linux. O plugin entra só no
+    # Windows (app/Cargo.toml), e o job do cargo deny no CI reprova se o zbus
+    # aparecer no build do Windows. Rever no M7, antes de qualquer build para
+    # outro sistema.
+    { id = "RUSTSEC-2026-0370", reason = "zbus só entra no Linux pelo tauri-plugin-single-instance; o app é só Windows e nenhum build compila o zbus" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus só entra no Linux pelo tauri-plugin-single-instance; o app é só Windows e nenhum build compila o zbus" },
+    { id = "RUSTSEC-2026-0372", reason = "zbus só entra no Linux pelo tauri-plugin-single-instance; o app é só Windows e nenhum build compila o zbus" },
 ]
 
 [licenses]
