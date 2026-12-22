@@ -197,3 +197,14 @@ fn the_signals_are_the_apps_own_words() {
         }
     }
 }
+
+#[test]
+fn the_marketing_words_found_are_listed() {
+    let facts = email("avisos@loja.example", "Black Friday: 50% off em ofertas").build();
+    assert_eq!(
+        marketing_words(&facts),
+        ["ofertas", "black friday", "off", "%"]
+    );
+    let none = email("avisos@loja.example", "Sua fatura fechou").build();
+    assert!(marketing_words(&none).is_empty());
+}

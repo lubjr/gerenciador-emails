@@ -60,6 +60,24 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+  # O motor inteiro (camadas 1 a 6) sobre a base, com a IA falsa que
+  # responde sempre Vale uma olhada (M3-11). Reprova se um caso de pagamento
+  # ou segurança sair de Importante, se um útil for à quarentena ou se um
+  # golpe com sinal técnico ficar fora do lugar. Não chama a rede.
+  triage-eval:
+    name: Triage eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Engine with the fake AI
+        run: cargo run --locked -p triador-eval -- --ia-falsa
+
   ui:
     name: Front-end
     runs-on: ubuntu-latest

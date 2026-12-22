@@ -1,20 +1,21 @@
 name: Avaliação da IA
 
-# Rodada real da camada de IA sobre a base de exemplos (M1-11). Só por
-# disparo manual e só na main: a federação de identidade do projeto de teste
-# aceita apenas este repositório na ref refs/heads/main, então em PR o job
-# não autentica, de propósito. Nenhum e-mail de cliente entra aqui, só a
-# base anonimizada de crates/eval/fixtures.
+# Rodada real do motor inteiro (camadas 1 a 6) sobre a base de exemplos
+# (M3-11), com os dois modelos do app e o Flash normal só como referência.
+# Roda por disparo manual e a cada push na main que mude a core, a IA ou a
+# avaliação (com a base). Só na main: a federação de identidade do projeto
+# de teste aceita apenas este repositório na ref refs/heads/main, então em
+# PR o job não autentica, de propósito. Nenhum e-mail de cliente entra aqui,
+# só a base anonimizada de crates/eval/fixtures.
 on:
+  push:
+    branches: [main]
+    paths:
+      - crates/core/**
+      - crates/ai/**
+      - crates/eval/**
   workflow_dispatch:
     inputs:
-      modelo:
-        description: Modelo do Gemini
-        type: choice
-        default: gemini-3.5-flash-lite
-        options:
-          - gemini-3.5-flash-lite
-          - gemini-2.5-flash-lite
       regiao:
         description: Região do Vertex AI (us primeiro; global só se us der 404)
         type: choice
@@ -42,6 +43,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # No push não há menu: vale o multirregião us.
+      REGIAO: ${{ inputs.regiao || 'us' }}
     permissions:
       contents: read
       id-token: write
@@ -64,31 +68,44 @@ jobs:
           workload_identity_provider: projects/317606785278/locations/global/workloadIdentityPools/github/providers/github-repo
           service_account: triador-ci@triador-teste.iam.gserviceaccount.com
           token_format: access_token
-          access_token_lifetime: 900s
+          access_token_lifetime: 1800s
           create_credentials_file: false
           export_environment_variables: false
       # A região vem do menu. O projeto de teste só alcança os Flash-Lite
       # fora de São Paulo e de Iowa, então a ordem do arquiteto é o
       # multirregião us primeiro e o endpoint global só se us der 404, com o
       # cache do Vertex desligado no projeto. O log mostra só contagens,
-      # métricas e IDs dos casos.
-      - name: Eval with Gemini's default filters
+      # métricas e IDs dos casos. Os dois modelos do app vêm primeiro.
+      - name: Engine with gemini-3.5-flash-lite (default)
         env:
           TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
-          MODELO: ${{ inputs.modelo }}
-          REGIAO: ${{ inputs.regiao }}
         run: >-
           target/release/triador-eval --projeto triador-teste
           --regiao "$REGIAO"
-          --modelo "$MODELO" --filtros padrao
-      # A mesma base com os filtros de conteúdo bloqueando só risco alto,
+          --modelo gemini-3.5-flash-lite --filtros padrao
+      - name: Engine with gemini-2.5-flash-lite
+        env:
+          TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: >-
+          target/release/triador-eval --projeto triador-teste
+          --regiao "$REGIAO"
+          --modelo gemini-2.5-flash-lite --filtros padrao
+      # O Flash normal só como referência (Arq 7.2): não é opção do app.
+      # Se a região não tiver o modelo, o passo falha sem reprovar o job.
+      - name: Engine with gemini-3.5-flash (reference only)
+        continue-on-error: true
+        env:
+          TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: >-
+          target/release/triador-eval --projeto triador-teste
+          --regiao "$REGIAO"
+          --modelo gemini-3.5-flash --filtros padrao
+      # O modelo padrão com os filtros de conteúdo bloqueando só risco alto,
       # para comparar quantos casos voltam bloqueados.
-      - name: Eval with filters that block only high risk
+      - name: Engine with gemini-3.5-flash-lite and filters that block only high risk
         env:
           TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
-          MODELO: ${{ inputs.modelo }}
-          REGIAO: ${{ inputs.regiao }}
         run: >-
           target/release/triador-eval --projeto triador-teste
           --regiao "$REGIAO"
-          --modelo "$MODELO" --filtros so-alto
+          --modelo gemini-3.5-flash-lite --filtros so-alto

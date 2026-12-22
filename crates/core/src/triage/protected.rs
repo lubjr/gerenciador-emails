@@ -94,23 +94,29 @@ impl Subject {
 /// What the email is about, if it is protected or a code. A code comes
 /// first: RN10 leaves codes to RN11, even when they mention a payment.
 pub fn subject(facts: &EmailFacts) -> Option<Subject> {
+    matching(facts).map(|(subject, _)| subject)
+}
+
+/// What the email is about and the expression of `patterns.txt` that
+/// caught it, for the evaluation to show which expression protected a
+/// promotion by mistake. The expression is the app's, never the email's.
+pub fn matching(facts: &EmailFacts) -> Option<(Subject, &'static str)> {
     let patterns = patterns();
     let start: String = facts.text.expose().chars().take(START_OF_TEXT).collect();
     let parts = [facts.subject.expose().as_str(), start.as_str()]
         .map(|part| without(&words(part), &patterns.exceptions));
-    let any = |list: &[String]| {
+    let first = |list: &'static [String]| {
         list.iter()
-            .any(|phrase| parts.iter().any(|part| has_phrase(part, phrase)))
+            .find(|phrase| parts.iter().any(|part| has_phrase(part, phrase)))
+            .map(String::as_str)
     };
-    if any(&patterns.codes) {
-        Some(Subject::Code)
-    } else if any(&patterns.money) {
-        Some(Subject::Money)
-    } else if any(&patterns.account) {
-        Some(Subject::Account)
-    } else {
-        None
-    }
+    [
+        (Subject::Code, &patterns.codes),
+        (Subject::Money, &patterns.money),
+        (Subject::Account, &patterns.account),
+    ]
+    .into_iter()
+    .find_map(|(subject, list)| first(list).map(|phrase| (subject, phrase)))
 }
 
 /// The protected layer.

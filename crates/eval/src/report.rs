@@ -48,6 +48,17 @@ impl Price {
         }
     }
 
+    /// The list price of a reference model (Google's announcement of
+    /// Gemini 3.5 Flash, May 2026).
+    pub const fn reference(model: triador_ai::gemini::ReferenceModel) -> Self {
+        match model {
+            triador_ai::gemini::ReferenceModel::Flash35 => Self {
+                input: 1.50,
+                output: 9.00,
+            },
+        }
+    }
+
     /// The cost of the tokens, in US dollars.
     pub fn cost(self, usage: TokenUsage) -> f64 {
         let input = usage.input as f64 * self.input;
