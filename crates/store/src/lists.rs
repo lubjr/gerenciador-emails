@@ -6,7 +6,7 @@ use rusqlite::{Connection, params};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 pub use triador_core::triage::lists::List;
-use triador_core::triage::lists::{SenderLists, normalize};
+use triador_core::triage::lists::{ListValueError, SenderLists, checked, normalize};
 
 use crate::cipher::StoreError;
 use crate::mirror::{AccountId, date_text};
@@ -49,7 +49,8 @@ pub struct ListEntry {
 }
 
 /// Puts an address or a domain on a list. A value already on the other
-/// list moves to this one.
+/// list moves to this one. A public email domain such as `gmail.com` is
+/// refused: only its addresses go on a list.
 pub fn add_to_list(
     connection: &Connection,
     account: AccountId,
@@ -58,7 +59,10 @@ pub fn add_to_list(
     origin: Origin,
     at: OffsetDateTime,
 ) -> Result<(), StoreError> {
-    let value = normalize(value).ok_or(StoreError::BadListValue)?;
+    let value = checked(value).map_err(|error| match error {
+        ListValueError::Invalid => StoreError::BadListValue,
+        ListValueError::PublicDomain => StoreError::PublicDomainOnList,
+    })?;
     connection.execute(
         "INSERT INTO sender_lists (account_id, value, list, origin, added_at)
          VALUES (?1, ?2, ?3, ?4, ?5)

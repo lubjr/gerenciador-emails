@@ -7,7 +7,9 @@
 //! sender on "sempre tirar da caixa" goes to Promoções e avisos, unless the
 //! email has a protected subject such as a bill, which the protected layer
 //! keeps in Importante (RN10, D36), or a technical sign of a scam. An
-//! address on a list wins over its domain on the other list.
+//! address on a list wins over its domain on the other list. A public
+//! email domain such as `gmail.com` goes on a list only as an address,
+//! or a friend's "sempre importante" would be everyone's.
 
 use super::security::KnownSenders;
 use super::{Check, Finding, Layer, Mark, Signal, Verdict};
@@ -53,6 +55,70 @@ impl List {
     }
 }
 
+/// Domains where anyone can open an address. One of them on a list would
+/// put every sender there on it, so they go on a list only as addresses.
+const PUBLIC_DOMAINS: &[&str] = &[
+    "gmail.com",
+    "googlemail.com",
+    "outlook.com",
+    "outlook.com.br",
+    "hotmail.com",
+    "hotmail.com.br",
+    "live.com",
+    "msn.com",
+    "yahoo.com",
+    "yahoo.com.br",
+    "ymail.com",
+    "icloud.com",
+    "me.com",
+    "mac.com",
+    "aol.com",
+    "uol.com.br",
+    "bol.com.br",
+    "terra.com.br",
+    "ig.com.br",
+    "globo.com",
+    "globomail.com",
+    "r7.com",
+    "zipmail.com.br",
+    "proton.me",
+    "protonmail.com",
+    "gmx.com",
+    "gmx.net",
+    "mail.com",
+    "yandex.com",
+    "zoho.com",
+];
+
+/// Whether anyone can open an address on the domain, such as `gmail.com`
+/// or `uol.com.br`, or one of its subdomains.
+pub fn is_public_domain(domain: &str) -> bool {
+    let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    PUBLIC_DOMAINS
+        .iter()
+        .any(|public| domain == *public || domain.ends_with(&format!(".{public}")))
+}
+
+/// Why a value can't go on a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListValueError {
+    /// Neither an address nor a domain.
+    Invalid,
+    /// A public email domain such as `gmail.com`: only its addresses can
+    /// go on a list.
+    PublicDomain,
+}
+
+/// An address or a domain as the lists keep it, checked: a public email
+/// domain is refused, its addresses are not.
+pub fn checked(value: &str) -> Result<String, ListValueError> {
+    let value = normalize(value).ok_or(ListValueError::Invalid)?;
+    if !value.contains('@') && is_public_domain(&value) {
+        return Err(ListValueError::PublicDomain);
+    }
+    Ok(value)
+}
+
 /// An address or a domain as the lists keep it: in lower case, the domain
 /// in Punycode. `None` when it is neither.
 pub fn normalize(value: &str) -> Option<String> {
@@ -81,9 +147,10 @@ impl SenderLists {
     }
 
     /// Puts an address or a domain on a list. Returns `false`, and keeps
-    /// nothing, when the value is neither.
+    /// nothing, when the value is neither, or is a public email domain such
+    /// as `gmail.com`.
     pub fn add(&mut self, value: &str, list: List) -> bool {
-        let Some(value) = normalize(value) else {
+        let Ok(value) = checked(value) else {
             return false;
         };
         let entries = if value.contains('@') {

@@ -44,6 +44,7 @@ Conhecidos são os remetentes das listas e os que já mandaram e-mail aprovado n
 - **Sempre importante:** decide Importante. Se a camada 1 deu sinal técnico de golpe, a lista não decide: dá um sinal de importância e a IA decide com as regras abaixo, então Perigosos ainda vence (RN03). Um remetente da lista com autenticação reprovada já chega com o sinal de remetente imitado da camada 1.
 - **Sempre tirar da caixa:** decide Promoções e avisos, mas só se o e-mail não tem assunto protegido (a camada 3 responde, RN10 e D36) nem sinal técnico de golpe. Senão, dá um sinal simples e segue.
 - Um endereço numa lista vence o domínio dele na outra. Um domínio pega todos os endereços dele e dos subdomínios.
+- Domínio de e-mail público (gmail.com, outlook.com, uol.com.br e afins) só entra como endereço, senão o "sempre importante" de um amigo valeria para todo mundo.
 - Os remetentes das duas listas entram nos conhecidos da camada 1.
 
 ## Regras sobre a resposta da IA
