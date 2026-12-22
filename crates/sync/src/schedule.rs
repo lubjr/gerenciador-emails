@@ -18,6 +18,7 @@
 use std::future::Future;
 use std::time::Duration;
 
+use time::Date;
 use tokio::sync::{mpsc, watch};
 use triador_connector_api::{MailConnector, OffsetDateTime};
 use triador_store::Connection;
@@ -136,6 +137,10 @@ pub struct RoundReport {
     pub triage: TriageSummary,
     /// Access codes whose time passed, queued for Promoções e avisos.
     pub expired_codes: u32,
+    /// What the AI cost this month so far, in millionths of a US dollar.
+    pub month_spend_micro_usd: u64,
+    /// When the AI comes back, if the month's cost reached the cap.
+    pub capped_until: Option<Date>,
 }
 
 /// What the app tells the scheduler.
@@ -185,6 +190,12 @@ pub struct SchedulerState {
     /// Access codes sent out of the inbox in the last round that ended
     /// well.
     pub last_expired_codes: u32,
+    /// What the AI cost this month, as of the last round that ended well,
+    /// in millionths of a US dollar.
+    pub month_spend_micro_usd: u64,
+    /// When the AI comes back, if the month's cost reached the cap, as of
+    /// the last round that ended well.
+    pub capped_until: Option<Date>,
 }
 
 /// What the app keeps to steer a running scheduler.
@@ -263,6 +274,8 @@ impl<R: Round, K: Clock> Scheduler<R, K> {
                     state.failed_details += u64::from(report.failed_details);
                     state.last_triage = report.triage;
                     state.last_expired_codes = report.expired_codes;
+                    state.month_spend_micro_usd = report.month_spend_micro_usd;
+                    state.capped_until = report.capped_until;
                     state.last_stop = None;
                     retries = 0;
                 }
@@ -432,7 +445,8 @@ where
         )
         .await?;
         // The pending emails go before the new ones (M3-13).
-        self.triage.start_round(&self.connection, self.account)?;
+        self.triage
+            .start_round(&self.connection, self.account, now)?;
         let retried = retry_pending(&self.triage, &mut self.connection, self.account, now).await?;
         let organized = organize(
             &self.connector,
@@ -484,6 +498,8 @@ where
             failed_details,
             triage,
             expired_codes,
+            month_spend_micro_usd: self.triage.month_spend_micro_usd(),
+            capped_until: self.triage.capped_until(),
         })
     }
 }

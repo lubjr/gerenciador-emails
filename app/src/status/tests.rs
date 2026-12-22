@@ -99,6 +99,7 @@ fn the_status_has_the_counts_the_progress_and_the_scheduler_state() {
         last_stop: Some(LastStop::Offline),
         waiting_for_sign_in: false,
         failed_details: 2,
+        capped_until: Some(time::Date::from_calendar_date(2027, time::Month::January, 1).unwrap()),
         ..SchedulerState::default()
     };
 
@@ -128,6 +129,7 @@ fn the_status_has_the_counts_the_progress_and_the_scheduler_state() {
     assert_eq!((status.rounds_done, status.rounds_stopped), (4, 1));
     assert_eq!(status.last_stop, Some("offline"));
     assert_eq!(status.failed_details, 2);
+    assert_eq!(status.ai_capped_until.as_deref(), Some("2027-01-01"));
 }
 
 #[test]

@@ -13,7 +13,10 @@
 //!   "first_organization_days": 30,
 //!   "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 },
 //!   "ai": { "project_id": "...", "region": "us", "model": "gemini-3.5-flash-lite" },
-//!   "triage": { "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 }, "code_hours": 6 }
+//!   "triage": {
+//!     "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 }, "code_hours": 6,
+//!     "monthly_cap_usd": 2, "price": { "input": 0.30, "output": 2.50 }
+//!   }
 //! }
 //! ```
 //!
@@ -27,6 +30,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use triador_ai::config::GeminiConfig;
+use triador_ai::price::Price;
 use triador_connector_outlook::auth::AuthConfig;
 use triador_core::triage::Cutoffs;
 use triador_sync::first_organization::DEFAULT_DAYS;
@@ -70,6 +74,20 @@ pub struct TriageValues {
     cutoffs: Cutoffs,
     #[serde(default = "default_code_hours")]
     code_hours: u64,
+    #[serde(default = "default_cap")]
+    monthly_cap_usd: f64,
+    /// The model's price per million tokens; the list price of the
+    /// configured model when left out.
+    #[serde(default)]
+    price: Option<PriceValues>,
+}
+
+/// A price per million tokens, as written in the file.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PriceValues {
+    input: f64,
+    output: f64,
 }
 
 impl Default for TriageValues {
@@ -78,8 +96,14 @@ impl Default for TriageValues {
             ai_calls_at_once: default_calls(),
             cutoffs: Cutoffs::default(),
             code_hours: default_code_hours(),
+            monthly_cap_usd: default_cap(),
+            price: None,
         }
     }
+}
+
+fn default_cap() -> f64 {
+    TriageSettings::default().monthly_cap_usd
 }
 
 fn default_code_hours() -> u64 {
@@ -195,6 +219,18 @@ impl AppConfig {
         if config.triage.ai_calls_at_once == 0 {
             return Err(ConfigError::Invalid("the triage makes no AI call".into()));
         }
+        let cap = config.triage.monthly_cap_usd;
+        let price_ok = config.triage.price.is_none_or(|price| {
+            price.input.is_finite()
+                && price.input >= 0.0
+                && price.output.is_finite()
+                && price.output >= 0.0
+        });
+        if !cap.is_finite() || cap < 0.0 || !price_ok {
+            return Err(ConfigError::Invalid(
+                "the AI's monthly cap or price is not valid".into(),
+            ));
+        }
         if config.triage.code_hours == 0 {
             return Err(ConfigError::Invalid(
                 "an access code would leave the inbox at once".into(),
@@ -222,6 +258,14 @@ impl AppConfig {
             concurrency: self.triage.ai_calls_at_once,
             cutoffs: self.triage.cutoffs,
             code_life: Duration::from_secs(self.triage.code_hours * 3600),
+            monthly_cap_usd: self.triage.monthly_cap_usd,
+            price: match self.triage.price {
+                Some(price) => Price {
+                    input: price.input,
+                    output: price.output,
+                },
+                None => Price::of(self.ai.as_ref().map(|ai| ai.model).unwrap_or_default()),
+            },
             ..TriageSettings::default()
         }
     }
@@ -260,7 +304,8 @@ mod tests {
                 "first_organization_days": 15,
                 "rhythm": { "window_open_seconds": 30, "window_closed_seconds": 600, "first_retry_seconds": 2 },
                 "ai": { "project_id": "projeto-inventado", "region": "global", "model": "gemini-3.5-flash-lite" },
-                "triage": { "ai_calls_at_once": 2, "cutoffs": { "promotions": 0.9 }, "code_hours": 8 }
+                "triage": { "ai_calls_at_once": 2, "cutoffs": { "promotions": 0.9 }, "code_hours": 8,
+                            "monthly_cap_usd": 1.5, "price": { "input": 0.2, "output": 1.0 } }
             }"#,
         )
         .unwrap();
@@ -272,6 +317,14 @@ mod tests {
         assert_eq!(triage.cutoffs.promotions(), 0.9);
         assert_eq!(triage.cutoffs.danger(), 0.85);
         assert_eq!(triage.code_life, Duration::from_secs(8 * 3600));
+        assert_eq!(triage.monthly_cap_usd, 1.5);
+        assert_eq!(
+            triage.price,
+            Price {
+                input: 0.2,
+                output: 1.0
+            }
+        );
         assert_eq!(config.first_organization_days, 15);
         assert_eq!(config.rhythm().window_closed, Duration::from_secs(600));
     }
@@ -294,6 +347,8 @@ mod tests {
             r#"{ "outlook": { "client_id": "abc" }, "rhythm": { "window_open_seconds": 0, "window_closed_seconds": 300, "first_retry_seconds": 5 } }"#,
             r#"{ "outlook": { "client_id": "abc" }, "triage": { "ai_calls_at_once": 0 } }"#,
             r#"{ "outlook": { "client_id": "abc" }, "triage": { "code_hours": 0 } }"#,
+            r#"{ "outlook": { "client_id": "abc" }, "triage": { "monthly_cap_usd": -1 } }"#,
+            r#"{ "outlook": { "client_id": "abc" }, "triage": { "price": { "input": -0.3, "output": 2.5 } } }"#,
             r#"{ "outlook": { "client_id": "abc" }, "triage": { "cutoffs": { "promotions": 0.3 } } }"#,
             r#"{ "outlook": { "client_id": "abc" }, "ai": { "project_id": "Projeto Inventado" } }"#,
         ] {

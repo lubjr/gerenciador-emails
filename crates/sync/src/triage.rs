@@ -22,15 +22,21 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
-use triador_ai::{Classification, Classifier, ClassifyError, Input};
+use time::{Date, Month, Time, UtcOffset};
+use triador_ai::config::Model;
+use triador_ai::price::Price;
+use triador_ai::{Classification, Classifier, ClassifyError, EmailKind, Input, TokenUsage};
 use triador_connector_api::{MessageDetails, MessageId, OffsetDateTime};
+use triador_core::category::Category;
 use triador_core::facts::{Authentication, EmailFacts, MailParts, Status};
 use triador_core::triage::headers::Headers;
 use triador_core::triage::lists::{Lists, SenderLists};
 use triador_core::triage::local::{Local, LocalRules};
 use triador_core::triage::protected::Protected;
 use triador_core::triage::security::{KnownSenders, Security};
-use triador_core::triage::{Cutoffs, Signal, Triage as Layers, decide_with_ai, run};
+use triador_core::triage::{
+    Cutoffs, Decision, Layer, Signal, Triage as Layers, decide_with_ai, run,
+};
 use triador_store::classifications::{self, AiUsage, Classified, StoredEmail};
 use triador_store::lists::sender_lists;
 use triador_store::local_rules::local_rules;
@@ -54,6 +60,11 @@ pub struct TriageSettings {
     pub cutoffs: Cutoffs,
     /// How long an access code stays in the inbox after it arrives (RN11).
     pub code_life: Duration,
+    /// The most the AI may cost in a month, in US dollars, the first
+    /// organization included (Arq 7.1, M3-16).
+    pub monthly_cap_usd: f64,
+    /// The model's price, for the month's cost.
+    pub price: Price,
 }
 
 impl Default for TriageSettings {
@@ -65,6 +76,8 @@ impl Default for TriageSettings {
             quota_wait: Duration::from_secs(5),
             cutoffs: Cutoffs::default(),
             code_life: Duration::from_secs(6 * 60 * 60),
+            monthly_cap_usd: 2.0,
+            price: Price::of(Model::default()),
         }
     }
 }
@@ -105,6 +118,25 @@ pub struct Triage<A, S> {
     settings: TriageSettings,
     stop: Mutex<Option<AiStop>>,
     layers: bool,
+    month: Mutex<MonthSpend>,
+}
+
+/// The month's spend on the AI, and when the cap comes back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MonthSpend {
+    /// US dollars spent this month, the calls of this round included.
+    spent: f64,
+    /// The first day of the next month, when the cap comes back.
+    next: Option<Date>,
+}
+
+impl Default for MonthSpend {
+    fn default() -> Self {
+        Self {
+            spent: 0.0,
+            next: None,
+        }
+    }
 }
 
 impl<A, S> Triage<A, S> {
@@ -117,6 +149,7 @@ impl<A, S> Triage<A, S> {
             settings,
             stop: Mutex::new(Some(AiStop::NoAi)),
             layers: true,
+            month: Mutex::new(MonthSpend::default()),
         }
     }
 
@@ -145,6 +178,9 @@ pub struct TriageSummary {
     pub left_pending: u32,
     /// Tokens sent, in answers and spent thinking.
     pub tokens: u64,
+    /// Emails that would have gone to the AI, sent to Vale uma olhada
+    /// because the month's cost reached the cap (M3-16).
+    pub capped: u32,
 }
 
 impl TriageSummary {
@@ -154,6 +190,7 @@ impl TriageSummary {
         self.fallbacks += other.fallbacks;
         self.left_pending += other.left_pending;
         self.tokens += other.tokens;
+        self.capped += other.capped;
     }
 }
 
@@ -263,7 +300,13 @@ impl Engine {
 enum Called {
     Answer(Classification),
     Pending,
+    /// The month's cost reached the cap: no call was made.
+    OverCap,
 }
+
+/// The reason kept with an email the cap sent to Vale uma olhada. The
+/// person reads it, so it says nothing of cost (M3-16).
+pub const CAPPED_REASON: &str = "Ficou em Vale uma olhada para você conferir.";
 
 impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
     /// A triage that asks `ai` when the layers do not decide.
@@ -274,6 +317,7 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
             settings,
             stop: Mutex::new(None),
             layers: true,
+            month: Mutex::new(MonthSpend::default()),
         }
     }
 
@@ -302,20 +346,58 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
         &self,
         connection: &Connection,
         account: AccountId,
+        now: OffsetDateTime,
     ) -> Result<(), StoreError> {
         let stopped = classifications::waiting(connection, account)?.stopped > 0;
-        let mut stop = self
-            .stop
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *stop = if self.ai.is_none() {
-            Some(AiStop::NoAi)
-        } else if stopped {
-            Some(AiStop::Configuration)
-        } else {
-            None
+        {
+            let mut stop = self
+                .stop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *stop = if self.ai.is_none() {
+                Some(AiStop::NoAi)
+            } else if stopped {
+                Some(AiStop::Configuration)
+            } else {
+                None
+            };
+        }
+        // The month's spend, read from the classifications kept, so it
+        // survives a restart. The cap comes back on the first of the next
+        // month, in UTC.
+        let (start, next) = month_of(now);
+        let used = classifications::tokens_since(connection, account, start)?;
+        let spent = self.settings.price.cost(TokenUsage {
+            input: used.input,
+            output: used.output,
+            thinking: used.thinking,
+        });
+        *self.month() = MonthSpend {
+            spent,
+            next: Some(next),
         };
         Ok(())
+    }
+
+    fn month(&self) -> std::sync::MutexGuard<'_, MonthSpend> {
+        self.month
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// When the AI comes back, if the month's cost reached the cap: the
+    /// first day of the next month.
+    pub fn capped_until(&self) -> Option<Date> {
+        let month = *self.month();
+        (month.spent >= self.settings.monthly_cap_usd)
+            .then_some(month.next)
+            .flatten()
+    }
+
+    /// What the AI cost this month so far, in millionths of a US dollar.
+    pub fn month_spend_micro_usd(&self) -> u64 {
+        // The spend is small and never negative: the cast only rounds.
+        (self.month().spent * 1_000_000.0).round().max(0.0) as u64
     }
 
     /// Ends a round: after a configuration error, every pending email of
@@ -385,9 +467,30 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
         answers.sort_by_key(|(index, _)| *index);
         for (index, called) in answers {
             let (email, signals) = &asks[index];
-            let Called::Answer(answer) = called else {
-                sorted.summary.left_pending += 1;
-                continue;
+            let answer = match called {
+                Called::Answer(answer) => answer,
+                Called::Pending => {
+                    sorted.summary.left_pending += 1;
+                    continue;
+                }
+                Called::OverCap => {
+                    // Never the quarantine: the person checks it (M3-16).
+                    sorted.summary.capped += 1;
+                    sorted.classified.push(Classified {
+                        email: email.id.clone(),
+                        decision: Decision {
+                            category: Category::ValeUmaOlhada,
+                            layer: Layer::CostCap,
+                            confidence: None,
+                            reason: CAPPED_REASON.to_owned(),
+                            kind: EmailKind::Outro,
+                            code: false,
+                        },
+                        ai: None,
+                        leaves_at: None,
+                    });
+                    continue;
+                }
             };
             let usage = answer.usage;
             if answer.fallback.is_some() {
@@ -430,8 +533,14 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
             if halted.load(Ordering::SeqCst) {
                 return Called::Pending;
             }
+            if self.month().spent >= self.settings.monthly_cap_usd {
+                return Called::OverCap;
+            }
             match ai.classify(&input).await {
-                Ok(answer) => return Called::Answer(answer),
+                Ok(answer) => {
+                    self.month().spent += self.settings.price.cost(answer.usage);
+                    return Called::Answer(answer);
+                }
                 Err(ClassifyError::QuotaExceeded { retry_after }) => {
                     if attempt == tries {
                         return Called::Pending;
@@ -457,6 +566,19 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
         }
         Called::Pending
     }
+}
+
+/// The first instant of the month of `now`, in UTC, and the first day of
+/// the next month.
+fn month_of(now: OffsetDateTime) -> (OffsetDateTime, Date) {
+    let now = now.to_offset(UtcOffset::UTC);
+    let first = Date::from_calendar_date(now.year(), now.month(), 1).unwrap_or(now.date());
+    let next = match now.month() {
+        Month::December => Date::from_calendar_date(now.year() + 1, Month::January, 1),
+        month => Date::from_calendar_date(now.year(), month.next(), 1),
+    }
+    .unwrap_or(first);
+    (first.with_time(Time::MIDNIGHT).assume_utc(), next)
 }
 
 /// Tries again every pending email of `account`, oldest first, once each:

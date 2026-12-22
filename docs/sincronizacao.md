@@ -63,6 +63,8 @@ Para cada e-mail, ela monta os fatos com os remetentes conhecidos, as listas e a
 
 São até 4 chamadas à IA ao mesmo tempo (configuração), sem o modo em lote do Vertex.
 
+O gasto do mês com a IA tem teto: US$ 2 (`monthly_cap_usd`, configuração), contando a primeira organização (M3-16). O gasto vem dos tokens das classificações da IA gravadas no mês, com o preço do modelo (`price`, ou o preço de lista do modelo configurado), então sobrevive a reiniciar o app. Acima do teto, a triagem não chama a IA: o e-mail que precisaria dela vai para Vale uma olhada, gravado com a camada `teto`, nunca para a quarentena, e as camadas 1 a 5 seguem decidindo, então uma cobrança continua em Importante. O teto volta sozinho no primeiro dia do mês seguinte (em UTC). O `sync_status` diz até quando (`aiCappedUntil`), para o M4 mostrar uma linha discreta, sem falar de custo; o log mostra o gasto do mês e o teto, sem conteúdo. O aviso ao dono é o alerta de orçamento do Google Cloud (M7).
+
 Um código de acesso fica na Caixa de Entrada por 6 horas depois da chegada (`code_hours`, configuração; RN11). Em cada rodada, depois da leitura das pastas, os códigos vencidos que ainda estão na Caixa de Entrada no Outlook e no app vão para a fila, rumo a Promoções e avisos. Código que a pessoa moveu para outra pasta não é tocado, e um que ela traz de volta depois de sair fica onde ela pôs. Na primeira organização, código que chegou há mais de 6 horas vai direto. Um e-mail nunca é classificado duas vezes, e uma cobrança é decidida pela camada 3, então nunca sai da Caixa de Entrada.
 
 ## Fila de operações
@@ -106,7 +108,7 @@ A rodada que o app roda (`MailRound`) confere as pastas, segue a primeira organi
 - **Inicialização:** com o arquivo de configuração e um login guardado no cofre, o app abre o banco e liga o agendador. Sem um dos dois, nada roda, e o log diz por quê. O login pela interface é do M7.
 - **Primeira rodada:** a primeira rodada acha a conta (o ID dela na Microsoft, nunca o endereço) e começa a primeira organização antes de ler as pastas. Sem conexão, ela espera como qualquer rodada.
 - **Janela:** abrir a janela pede uma rodada e passa para o ritmo de 1 minuto. Fechar passa para 5 minutos, sem parar o agendador.
-- **`sync_status`:** o comando devolve só números e palavras fixas para o M4: e-mails por pasta, progresso da primeira organização, movimentos pendentes, e-mails esperando a triagem e parados por configuração, rodadas feitas e paradas, motivo da última parada, se espera login e quantos e-mails ficaram fora por falha nos detalhes.
+- **`sync_status`:** o comando devolve só números e palavras fixas para o M4: e-mails por pasta, progresso da primeira organização, movimentos pendentes, e-mails esperando a triagem e parados por configuração, até quando o teto de custo da IA vale, rodadas feitas e paradas, motivo da última parada, se espera login e quantos e-mails ficaram fora por falha nos detalhes.
 - **IA:** com a seção `ai` na configuração e a chave do Vertex no cofre (`ApiKeyVault`), a triagem chama o Gemini. Sem uma das duas, só as camadas 1 a 5 decidem e o resto fica pendente; o log diz por quê, sem a chave.
 - **Logs:** só contagens.
 
@@ -119,7 +121,10 @@ O arquivo de configuração é `config.json`, na pasta de configuração do app 
   "first_organization_days": 30,
   "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 },
   "ai": { "project_id": "<projeto do Google Cloud>", "region": "us", "model": "gemini-3.5-flash-lite" },
-  "triage": { "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 }, "code_hours": 6 }
+  "triage": {
+    "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 }, "code_hours": 6,
+    "monthly_cap_usd": 2, "price": { "input": 0.30, "output": 2.50 }
+  }
 }
 ```
 

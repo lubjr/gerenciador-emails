@@ -28,6 +28,11 @@ pub struct SyncStatus {
     /// Emails whose triage stopped on a configuration error, until the
     /// configuration changes.
     pub stopped_triage: u64,
+    /// When the AI comes back, as `YYYY-MM-DD`, if the month's cost
+    /// reached the cap: until then the new emails that would need it go to
+    /// Vale uma olhada (M3-16). The interface shows one discreet line and
+    /// never the cost.
+    pub ai_capped_until: Option<String>,
     /// Rounds that ended well since the app started.
     pub rounds_done: u64,
     /// Rounds that stopped since the app started.
@@ -78,6 +83,7 @@ pub fn read(
         last_stop: scheduler.last_stop.map(stop_word),
         waiting_for_sign_in: scheduler.waiting_for_sign_in,
         failed_details: scheduler.failed_details,
+        ai_capped_until: scheduler.capped_until.map(|date| date.to_string()),
         ..SyncStatus::default()
     };
     let Some(account) = account else {
