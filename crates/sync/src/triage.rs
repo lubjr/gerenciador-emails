@@ -23,7 +23,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use triador_ai::{Classification, Classifier, ClassifyError, Input};
-use triador_connector_api::{MessageDetails, MessageId};
+use triador_connector_api::{MessageDetails, MessageId, OffsetDateTime};
 use triador_core::facts::{Authentication, EmailFacts, MailParts, Status};
 use triador_core::triage::headers::Headers;
 use triador_core::triage::lists::{Lists, SenderLists};
@@ -52,6 +52,8 @@ pub struct TriageSettings {
     pub quota_wait: Duration,
     /// The AI's confidence an email needs to leave the inbox.
     pub cutoffs: Cutoffs,
+    /// How long an access code stays in the inbox after it arrives (RN11).
+    pub code_life: Duration,
 }
 
 impl Default for TriageSettings {
@@ -62,6 +64,7 @@ impl Default for TriageSettings {
             longest_wait: Duration::from_secs(60),
             quota_wait: Duration::from_secs(5),
             cutoffs: Cutoffs::default(),
+            code_life: Duration::from_secs(6 * 60 * 60),
         }
     }
 }
@@ -164,6 +167,7 @@ pub(crate) struct Sorted {
 /// One email to sort: its ID and its facts.
 pub(crate) struct ToSort {
     id: MessageId,
+    received_at: OffsetDateTime,
     facts: EmailFacts,
 }
 
@@ -187,6 +191,7 @@ impl ToSort {
         });
         Self {
             id: email.id.clone(),
+            received_at: email.received_at,
             facts,
         }
     }
@@ -205,6 +210,7 @@ impl ToSort {
         });
         Self {
             id: email.id.clone(),
+            received_at: email.received_at,
             facts,
         }
     }
@@ -339,10 +345,16 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
             match engine.layers(&email.facts) {
                 Layers::Decided(decision) => {
                     sorted.summary.by_layers += 1;
+                    // An access code leaves the inbox some hours after it
+                    // arrives (RN11).
+                    let leaves_at = decision
+                        .code
+                        .then(|| email.received_at + self.settings.code_life);
                     sorted.classified.push(Classified {
                         email: email.id,
                         decision,
                         ai: None,
+                        leaves_at,
                     });
                 }
                 Layers::NeedsAi(signals) => asks.push((email, signals)),
@@ -393,6 +405,7 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
                     output: usage.output,
                     thinking: usage.thinking,
                 }),
+                leaves_at: None,
             });
         }
         sorted
@@ -453,7 +466,7 @@ pub(crate) async fn retry_pending<A, S>(
     triage: &Triage<A, S>,
     connection: &mut Connection,
     account: AccountId,
-    now: triador_connector_api::OffsetDateTime,
+    now: OffsetDateTime,
 ) -> Result<TriageSummary, StoreError>
 where
     A: Classifier + Sync,

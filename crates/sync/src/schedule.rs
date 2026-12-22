@@ -21,6 +21,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use triador_connector_api::{MailConnector, OffsetDateTime};
 use triador_store::Connection;
+use triador_store::classifications;
 use triador_store::first_organization;
 use triador_store::mirror::AccountId;
 
@@ -133,6 +134,8 @@ pub struct RoundReport {
     pub failed_details: u32,
     /// What the triage did, pending emails tried again included.
     pub triage: TriageSummary,
+    /// Access codes whose time passed, queued for Promoções e avisos.
+    pub expired_codes: u32,
 }
 
 /// What the app tells the scheduler.
@@ -179,6 +182,9 @@ pub struct SchedulerState {
     pub failed_details: u64,
     /// What the triage did in the last round that ended well.
     pub last_triage: TriageSummary,
+    /// Access codes sent out of the inbox in the last round that ended
+    /// well.
+    pub last_expired_codes: u32,
 }
 
 /// What the app keeps to steer a running scheduler.
@@ -256,6 +262,7 @@ impl<R: Round, K: Clock> Scheduler<R, K> {
                     state.rounds_done += 1;
                     state.failed_details += u64::from(report.failed_details);
                     state.last_triage = report.triage;
+                    state.last_expired_codes = report.expired_codes;
                     state.last_stop = None;
                     retries = 0;
                 }
@@ -391,7 +398,7 @@ fn stop_of(error: &SyncError) -> LastStop {
 
 /// The round the app runs: the folders checked, the pending emails tried
 /// again, the first organization while it has not finished, every followed
-/// folder read, then the queue.
+/// folder read, the expired access codes sent out, then the queue.
 pub struct MailRound<C, A, K> {
     /// The mail provider.
     pub connector: C,
@@ -450,6 +457,12 @@ where
         )
         .await?;
         self.triage.finish_round(&self.connection, self.account)?;
+        // The access codes whose hours passed leave the inbox (RN11).
+        let expired_codes = classifications::queue_expired_codes(
+            &mut self.connection,
+            self.account,
+            self.clock.now(),
+        )?;
         run_queue(
             &self.connector,
             &self.clock,
@@ -470,6 +483,7 @@ where
         Ok(RoundReport {
             failed_details,
             triage,
+            expired_codes,
         })
     }
 }

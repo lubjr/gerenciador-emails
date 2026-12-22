@@ -61,7 +61,9 @@ Para cada e-mail, ela monta os fatos com os remetentes conhecidos, as listas e a
 - **401, 403, ou sem chave no cofre:** fica pendente, sem tentar de novo na mesma rodada.
 - **400 ou 404:** a triagem para por configuração. Os pendentes da conta viram `stopped` e nenhuma chamada sai até a configuração mudar.
 
-São até 4 chamadas à IA ao mesmo tempo (configuração), sem o modo em lote do Vertex. Um e-mail nunca é classificado duas vezes, e uma cobrança é decidida pela camada 3, então nunca sai da Caixa de Entrada.
+São até 4 chamadas à IA ao mesmo tempo (configuração), sem o modo em lote do Vertex.
+
+Um código de acesso fica na Caixa de Entrada por 6 horas depois da chegada (`code_hours`, configuração; RN11). Em cada rodada, depois da leitura das pastas, os códigos vencidos que ainda estão na Caixa de Entrada no Outlook e no app vão para a fila, rumo a Promoções e avisos. Código que a pessoa moveu para outra pasta não é tocado, e um que ela traz de volta depois de sair fica onde ela pôs. Na primeira organização, código que chegou há mais de 6 horas vai direto. Um e-mail nunca é classificado duas vezes, e uma cobrança é decidida pela camada 3, então nunca sai da Caixa de Entrada.
 
 ## Fila de operações
 
@@ -110,7 +112,7 @@ O arquivo de configuração é `config.json`, na pasta de configuração do app 
   "first_organization_days": 30,
   "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 },
   "ai": { "project_id": "<projeto do Google Cloud>", "region": "us", "model": "gemini-3.5-flash-lite" },
-  "triage": { "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 } }
+  "triage": { "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 }, "code_hours": 6 }
 }
 ```
 

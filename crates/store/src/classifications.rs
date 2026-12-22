@@ -46,6 +46,10 @@ pub struct Classified {
     pub decision: Decision,
     /// The call, when the AI decided. Required then, and only then.
     pub ai: Option<AiUsage>,
+    /// When an access code leaves the inbox: its arrival plus the hours of
+    /// the configuration (RN11, M3-14). Required for a code, and only for
+    /// one.
+    pub leaves_at: Option<OffsetDateTime>,
 }
 
 /// Where an email's triage stands.
@@ -102,6 +106,9 @@ pub struct StoredClassification {
     pub code: bool,
     /// The call, when the AI decided.
     pub ai: Option<AiUsage>,
+    /// When the access code leaves the inbox, while its move is not queued
+    /// yet.
+    pub leaves_at: Option<OffsetDateTime>,
     /// When it was kept.
     pub classified_at: OffsetDateTime,
 }
@@ -165,7 +172,9 @@ pub fn save(
 /// Each classification is kept and its email's triage is done. The move
 /// goes in the queue only while the app still shows the email in the
 /// inbox: one the person moved meanwhile stays where they put it. An email
-/// that already has a classification keeps it, and gets no move.
+/// that already has a classification keeps it, and gets no move. An access
+/// code whose time already passed, such as an old one of the first
+/// organization, goes straight to Promoções e avisos.
 pub(crate) fn record_in(
     transaction: &Transaction<'_>,
     account: AccountId,
@@ -186,10 +195,17 @@ pub(crate) fn record_in(
             )
             .optional()?
             .ok_or(StoreError::UnknownEmail)?;
+        let expired = item.leaves_at.is_some_and(|leaves_at| leaves_at <= now);
+        let leaves_at = item
+            .leaves_at
+            .filter(|_| !expired)
+            .map(date_text)
+            .transpose()?;
         let kept = transaction.execute(
             "INSERT INTO classifications (email_id, category, layer, confidence, reason, kind,
-                 code, model, input_tokens, output_tokens, thinking_tokens, classified_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 code, model, input_tokens, output_tokens, thinking_tokens, classified_at,
+                 leaves_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT (email_id) DO NOTHING",
             params![
                 email,
@@ -204,6 +220,7 @@ pub(crate) fn record_in(
                 row.output,
                 row.thinking,
                 classified_at,
+                leaves_at,
             ],
         )?;
         if kept == 0 {
@@ -212,7 +229,12 @@ pub(crate) fn record_in(
         }
         recorded.kept += 1;
         transaction.execute("UPDATE emails SET triage = 'done' WHERE id = ?1", [email])?;
-        if let Some(role) = destination(item.decision.category)
+        let role = if expired && item.decision.category == Category::Importante {
+            Some(FolderRole::Promotions)
+        } else {
+            destination(item.decision.category)
+        };
+        if let Some(role) = role
             && in_inbox
             && enqueue_move_in(transaction, account, &item.email, role, now)?.is_some()
         {
@@ -243,6 +265,7 @@ fn check(item: &Classified) -> Result<Row<'_>, StoreError> {
     let decision = &item.decision;
     let by_ai = decision.layer == Layer::Ai;
     if by_ai != item.ai.is_some()
+        || decision.code != item.leaves_at.is_some()
         || (decision.layer == Layer::CostCap && decision.category != Category::ValeUmaOlhada)
     {
         return Err(StoreError::BadClassification);
@@ -266,6 +289,54 @@ fn check(item: &Classified) -> Result<Row<'_>, StoreError> {
         output: ai.map(|ai| tokens(ai.output)).transpose()?,
         thinking: ai.map(|ai| tokens(ai.thinking)).transpose()?,
     })
+}
+
+/// Queues for Promoções e avisos every access code of `account` whose time
+/// passed by `now` and that is still in the inbox, in Outlook and in the
+/// app (RN11). A code the person moved elsewhere is not touched. Each code
+/// leaves once: its time is cleared with the move, so one the person
+/// brings back stays. Answers how many moves were queued.
+pub fn queue_expired_codes(
+    connection: &mut Connection,
+    account: AccountId,
+    now: OffsetDateTime,
+) -> Result<u32, StoreError> {
+    let transaction = connection.transaction()?;
+    let expired: Vec<(i64, String)> = {
+        let mut statement = transaction.prepare(
+            "SELECT e.id, e.provider_id FROM classifications c
+             JOIN emails e ON e.id = c.email_id
+             JOIN folders shown ON shown.id = e.shown_folder_id
+             JOIN folders outlook ON outlook.id = e.outlook_folder_id
+             WHERE e.account_id = ?1 AND c.leaves_at IS NOT NULL AND c.leaves_at <= ?2
+               AND e.outside_tracked = 0 AND shown.role = 'inbox' AND outlook.role = 'inbox'
+             ORDER BY c.leaves_at, e.id",
+        )?;
+        let rows = statement.query_map(params![account.0, date_text(now)?], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut queued = 0;
+    for (email, id) in expired {
+        if enqueue_move_in(
+            &transaction,
+            account,
+            &MessageId::new(id),
+            FolderRole::Promotions,
+            now,
+        )?
+        .is_some()
+        {
+            queued += 1;
+        }
+        transaction.execute(
+            "UPDATE classifications SET leaves_at = NULL WHERE email_id = ?1",
+            [email],
+        )?;
+    }
+    transaction.commit()?;
+    Ok(queued)
 }
 
 /// Up to `limit` emails of `account` waiting for the triage, oldest first,
@@ -303,6 +374,8 @@ pub fn pending(
 pub struct StoredEmail {
     /// The email at the provider.
     pub id: MessageId,
+    /// When it arrived.
+    pub received_at: OffsetDateTime,
     /// The sender's display name, which can be empty.
     pub sender_name: Sensitive<String>,
     /// The sender's address.
@@ -330,7 +403,7 @@ pub fn stored_emails(
 ) -> Result<Vec<StoredEmail>, StoreError> {
     let mut statement = connection.prepare(
         "SELECT e.sender_name, e.sender_address, e.subject, b.content, b.is_html,
-                e.list_unsubscribe, e.precedence, e.authentication_results
+                e.list_unsubscribe, e.precedence, e.authentication_results, e.received_at
          FROM emails e JOIN bodies b ON b.email_id = e.id
          WHERE e.account_id = ?1 AND e.provider_id = ?2",
     )?;
@@ -347,10 +420,12 @@ pub fn stored_emails(
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
                 ))
             })
             .optional()?;
-        let Some((name, address, subject, body, is_html, unsubscribe, precedence, results)) = row
+        let Some((name, address, subject, body, is_html, unsubscribe, precedence, results, at)) =
+            row
         else {
             continue;
         };
@@ -358,6 +433,7 @@ pub fn stored_emails(
             serde_json::from_str(&results).map_err(|_| StoreError::BadHeaders)?;
         emails.push(StoredEmail {
             id: id.clone(),
+            received_at: OffsetDateTime::parse(&at, &Rfc3339).map_err(|_| StoreError::BadDate)?,
             sender_name: Sensitive::new(name),
             sender_address: Sensitive::new(address),
             subject: Sensitive::new(subject),
@@ -490,7 +566,8 @@ pub fn classification_of(
     connection
         .query_row(
             "SELECT c.category, c.layer, c.confidence, c.reason, c.kind, c.code, c.model,
-                    c.input_tokens, c.output_tokens, c.thinking_tokens, c.classified_at
+                    c.input_tokens, c.output_tokens, c.thinking_tokens, c.classified_at,
+                    c.leaves_at
              FROM classifications c JOIN emails e ON e.id = c.email_id
              WHERE e.account_id = ?1 AND e.provider_id = ?2",
             params![account.0, id.as_str()],
@@ -510,6 +587,7 @@ pub fn classification_of(
                         row.get::<_, Option<i64>>(8)?,
                         row.get::<_, Option<i64>>(9)?,
                         row.get::<_, String>(10)?,
+                        row.get::<_, Option<String>>(11)?,
                     ),
                 ))
             },
@@ -517,7 +595,7 @@ pub fn classification_of(
         .optional()?
         .map(|(decision, call)| {
             let (category, layer, confidence, reason, kind, code) = decision;
-            let (model, input, output, thinking, classified_at) = call;
+            let (model, input, output, thinking, classified_at, leaves_at) = call;
             let count = |value: Option<i64>| {
                 value
                     .and_then(|value| u64::try_from(value).ok())
@@ -541,6 +619,10 @@ pub fn classification_of(
                 kind: EmailKind::from_code(&kind).ok_or(StoreError::BadClassification)?,
                 code,
                 ai,
+                leaves_at: leaves_at
+                    .map(|date| OffsetDateTime::parse(&date, &Rfc3339))
+                    .transpose()
+                    .map_err(|_| StoreError::BadDate)?,
                 classified_at: OffsetDateTime::parse(&classified_at, &Rfc3339)
                     .map_err(|_| StoreError::BadDate)?,
             })

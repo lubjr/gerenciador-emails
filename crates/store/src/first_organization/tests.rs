@@ -83,6 +83,7 @@ fn sorted(id: &str, category: Category) -> Classified {
             code: false,
         },
         ai: None,
+        leaves_at: None,
     }
 }
 

@@ -81,6 +81,7 @@ fn database(dir: &tempfile::TempDir) -> (Connection, AccountId) {
                 code: false,
             },
             ai: None,
+            leaves_at: None,
         }],
         at(),
     )

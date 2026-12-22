@@ -386,3 +386,116 @@ async fn an_email_that_arrives_while_the_organization_is_paused_is_sorted() {
     assert_eq!(setup.state("e00"), None);
     assert_eq!(setup.in_folder(FolderRole::Promotions), 1);
 }
+
+impl<A: Classifier + Send + Sync> Setup<A> {
+    /// Delivers an access code that arrived `hours_ago`.
+    fn deliver_code(&self, id: &str, hours_ago: u64) {
+        let mailbox = &self.round.connector;
+        let at = self.round.clock.now() - Duration::from_secs(hours_ago * 3600);
+        let mut code = invented_email(id, &mailbox.inbox(), at);
+        code.subject =
+            triador_core::sensitive::Sensitive::new("Seu código de verificação chegou".to_owned());
+        mailbox.deliver(code);
+    }
+
+    fn where_is(&self, id: &str) -> Option<FolderRole> {
+        let folder = self.round.connector.folder_of(&MessageId::new(id))?;
+        FolderRole::ALL.into_iter().find(|role| {
+            mirror::folder(&self.round.connection, self.round.account, *role)
+                .unwrap()
+                .as_ref()
+                == Some(&folder)
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_access_code_stays_five_hours_and_leaves_after_seven() {
+    let (ai, _) = switchable();
+    let mut setup = setup(0, with_ai(&ai));
+    setup.run().await.unwrap();
+    setup.deliver_code("codigo", 0);
+
+    setup.run().await.unwrap();
+    assert_eq!(setup.where_is("codigo"), Some(FolderRole::Inbox));
+    let kept = classification_of(
+        &setup.round.connection,
+        setup.round.account,
+        &MessageId::new("codigo"),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(kept.code);
+    assert_eq!(kept.layer, Layer::Protected);
+    assert!(kept.leaves_at.is_some());
+
+    tokio::time::advance(Duration::from_secs(5 * 3600)).await;
+    let five = setup.run().await.unwrap();
+    assert_eq!(five.expired_codes, 0);
+    assert_eq!(setup.where_is("codigo"), Some(FolderRole::Inbox));
+
+    tokio::time::advance(Duration::from_secs(2 * 3600)).await;
+    let seven = setup.run().await.unwrap();
+    assert_eq!(seven.expired_codes, 1);
+    assert_eq!(setup.where_is("codigo"), Some(FolderRole::Promotions));
+    assert_eq!(ai.calls(), 0);
+
+    // It leaves once: brought back by the person, it stays.
+    let inbox = setup.round.connector.inbox();
+    setup
+        .round
+        .connector
+        .move_by_person(&MessageId::new("codigo"), &inbox);
+    let again = setup.run().await.unwrap();
+    assert_eq!(again.expired_codes, 0);
+    assert_eq!(setup.where_is("codigo"), Some(FolderRole::Inbox));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_access_code_the_person_moved_stays_where_it_is() {
+    let (ai, _) = switchable();
+    let mut setup = setup(0, with_ai(&ai));
+    setup.run().await.unwrap();
+    setup.deliver_code("codigo", 0);
+    setup.run().await.unwrap();
+    let archive = setup.round.connector.add_folder("Arquivo");
+    setup
+        .round
+        .connector
+        .move_by_person(&MessageId::new("codigo"), &archive);
+
+    tokio::time::advance(Duration::from_secs(7 * 3600)).await;
+    let report = setup.run().await.unwrap();
+
+    assert_eq!(report.expired_codes, 0);
+    assert_eq!(
+        setup.round.connector.folder_of(&MessageId::new("codigo")),
+        Some(archive)
+    );
+    assert_eq!(setup.in_folder(FolderRole::Promotions), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_old_access_code_of_the_first_organization_goes_straight_out() {
+    let (ai, _) = switchable();
+    let mut setup = setup(0, with_ai(&ai));
+    setup.deliver_code("codigo-antigo", 3 * 24);
+    setup.deliver_code("codigo-novo", 1);
+
+    setup.run().await.unwrap();
+
+    assert_eq!(
+        setup.where_is("codigo-antigo"),
+        Some(FolderRole::Promotions)
+    );
+    assert_eq!(setup.where_is("codigo-novo"), Some(FolderRole::Inbox));
+    let old = classification_of(
+        &setup.round.connection,
+        setup.round.account,
+        &MessageId::new("codigo-antigo"),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(old.category, Category::Importante);
+    assert_eq!(old.leaves_at, None);
+}

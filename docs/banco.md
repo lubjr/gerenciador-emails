@@ -16,7 +16,7 @@ O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (
 - Tabelas `STRICT`, com chaves estrangeiras ligadas em toda conexão.
 - Nada é apagado do banco no M2. Apagar a cópia local (RF30) é do M5.
 
-## Tabelas (versão 6)
+## Tabelas (versão 7)
 
 | Tabela | O que guarda |
 |---|---|
@@ -29,7 +29,7 @@ O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (
 | `first_organization` | A primeira organização de cada conta: desde quando, estado (`running`, `paused` ou `finished`), feitos e total. Cada página da Caixa de Entrada grava os e-mails, os movimentos e o progresso na mesma transação. |
 | `sender_lists` | As listas "sempre importante" (`important`) e "sempre tirar da caixa" (`remove`) de cada conta: um endereço ou um domínio, em minúsculas e com o domínio em Punycode, a lista, quem pôs (`setup` ou `user`) e quando. Cada valor fica numa lista só; pôr na outra muda de lista. Domínio de e-mail público (gmail.com, outlook.com, uol.com.br e afins) é recusado: dele só entram endereços. |
 | `local_rules` | As regras locais (RN04) de cada conta: o endereço do remetente, em minúsculas, o padrão de assunto (minúsculas, sem acento, número, nome de mês, pontuação nem "Re:" na frente), a categoria, de onde veio a correção (`app` ou `outlook`) e quando. Uma regra por remetente e padrão; a correção mais nova substitui a anterior. Quem escreve é o M6; no M3 a tabela fica vazia. |
-| `classifications` | A classificação de cada e-mail (M3-12), uma só por e-mail: categoria, camada que decidiu (ou `teto`, o teto de custo do mês do M3-16, que só grava Vale uma olhada, sem chamar a IA), confiança (só quando foi a IA, de 0 a 1), motivo, tipo, se é código de acesso, e o modelo e os tokens de entrada, saída e raciocínio quando foi a IA, com a data. O motivo da IA pode citar o e-mail: é lido como `Sensitive`, mostrado como texto puro e nunca vai a log. |
+| `classifications` | A classificação de cada e-mail (M3-12), uma só por e-mail: categoria, camada que decidiu (ou `teto`, o teto de custo do mês do M3-16, que só grava Vale uma olhada, sem chamar a IA), confiança (só quando foi a IA, de 0 a 1), motivo, tipo, se é código de acesso, e o modelo e os tokens de entrada, saída e raciocínio quando foi a IA, com a data. Desde a versão 7, um código de acesso guarda também a hora de saída da caixa (`leaves_at`), que some quando o movimento dele entra na fila. O motivo da IA pode citar o e-mail: é lido como `Sensitive`, mostrado como texto puro e nunca vai a log. |
 | `email_search` | Índice FTS5 por nome e endereço do remetente e por assunto, sem acento. Ele guarda só os termos; gatilhos em `emails` o mantêm igual à tabela. |
 
 ## Gravação do espelho
@@ -54,5 +54,6 @@ O módulo `triador_store::classifications` grava a triagem.
 - Uma classificação gravada não é refeita; gravar outra para o mesmo e-mail não muda nada. Reclassificar é do M4.
 - Os pendentes saem em ordem de chegada, só os que o app ainda mostra na Caixa de Entrada.
 - Um erro de configuração da IA para os pendentes (`stopped`); quando a configuração muda, eles voltam a `pending`.
+- Um código de acesso (RN11) guarda a hora de saída: a chegada mais as horas da configuração. `queue_expired_codes` põe na fila, para Promoções e avisos, os códigos vencidos que ainda estão na Caixa de Entrada no Outlook e no app, e apaga a hora de saída, para cada código sair uma vez só. Código que já chegou vencido, como um antigo da primeira organização, vai direto.
 
 Correções entram no marco que as usa.
