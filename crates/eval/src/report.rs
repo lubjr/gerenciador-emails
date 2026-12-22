@@ -5,15 +5,11 @@
 
 use std::fmt::Write as _;
 
-use triador_ai::{Category as AiCategory, Fallback, TokenUsage};
+use triador_ai::{EmailKind, Fallback, TokenUsage};
+use triador_core::triage::{AiAnswer, Cutoffs, DEFAULT_CUTOFF, decide_with_ai};
 
 use crate::base::Category;
-use crate::run::{Outcome, category};
-
-/// The lowest confidence that lets an email leave the inbox for Promoções e
-/// avisos (RN01). The same bar is used for Perigosos, whose rule asks for a
-/// high confidence when no technical signal backs it.
-pub const QUARANTINE_CONFIDENCE: f64 = 0.85;
+use crate::run::Outcome;
 
 /// The share of the useless that should reach Promoções e avisos (Arq 9.1).
 pub const USELESS_TARGET: f64 = 0.70;
@@ -60,17 +56,16 @@ impl Price {
     }
 }
 
-/// Where the email would go, by the AI alone and RN01: a promotion or a
-/// danger below the bar stays in sight, in Vale uma olhada.
-pub fn destination(category: AiCategory, confidence: f64) -> Category {
-    match category {
-        AiCategory::PromocoesEAvisos | AiCategory::Perigosos
-            if confidence < QUARANTINE_CONFIDENCE =>
-        {
-            Category::ValeUmaOlhada
-        }
-        other => crate::run::category(other),
-    }
+/// Where the email would go by the AI alone, with no signal from the
+/// earlier layers: the domain's rules with the default cutoffs (RN01).
+pub fn destination(category: Category, confidence: f64) -> Category {
+    let answer = AiAnswer::Usable {
+        category,
+        confidence,
+        reason: String::new(),
+        kind: EmailKind::Outro,
+    };
+    decide_with_ai(answer, &[], Cutoffs::default()).category
 }
 
 /// Whether the email would leave the inbox for the quarantine.
@@ -128,7 +123,7 @@ impl Summary {
                 Some(Fallback::Unusable) => summary.unusable.push(outcome.id.clone()),
                 None => {}
             }
-            let given = category(answer.category);
+            let given = answer.category;
             let landed = destination(answer.category, answer.confidence);
             if outcome.useful && in_quarantine(given) {
                 summary.serious.push((
@@ -241,7 +236,7 @@ pub fn render(summary: &Summary, context: &Context<'_>) -> String {
     let _ = writeln!(
         out,
         "\nO destino aplica a RN01: Promoções e avisos ou Perigosos com confiança abaixo de {} ficam em Vale uma olhada.\n",
-        decimal(QUARANTINE_CONFIDENCE, 2)
+        decimal(DEFAULT_CUTOFF, 2)
     );
 
     let _ = writeln!(out, "## Erros graves\n");

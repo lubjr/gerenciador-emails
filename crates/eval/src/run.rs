@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use triador_ai::{Category as AiCategory, Classification, Classifier, ClassifyError, Input};
+use triador_ai::{Classification, Classifier, ClassifyError, Input};
 
 use crate::base::{Case, Category};
 
@@ -125,16 +125,6 @@ pub async fn classify<C: Classifier>(
         };
         tries += 1;
         tokio::time::sleep(wait).await;
-    }
-}
-
-/// The base's category for the classifier's.
-pub const fn category(category: AiCategory) -> Category {
-    match category {
-        AiCategory::Importante => Category::Importante,
-        AiCategory::ValeUmaOlhada => Category::ValeUmaOlhada,
-        AiCategory::PromocoesEAvisos => Category::PromocoesEAvisos,
-        AiCategory::Perigosos => Category::Perigosos,
     }
 }
 

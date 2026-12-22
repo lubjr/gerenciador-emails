@@ -1,10 +1,10 @@
+use triador_ai::Classification;
 use triador_ai::config::Model;
-use triador_ai::{Classification, EmailKind};
 
 use super::*;
 use crate::base;
 
-fn outcome(id: &str, expected: Category, useful: bool, answer: (AiCategory, f64)) -> Outcome {
+fn outcome(id: &str, expected: Category, useful: bool, answer: (Category, f64)) -> Outcome {
     Outcome {
         id: id.into(),
         expected,
@@ -38,21 +38,18 @@ fn context() -> Context<'static> {
 #[test]
 fn rn01_keeps_a_doubtful_promotion_in_sight() {
     assert_eq!(
-        destination(AiCategory::PromocoesEAvisos, 0.84),
+        destination(Category::PromocoesEAvisos, 0.84),
         Category::ValeUmaOlhada
     );
     assert_eq!(
-        destination(AiCategory::PromocoesEAvisos, 0.85),
+        destination(Category::PromocoesEAvisos, 0.85),
         Category::PromocoesEAvisos
     );
     assert_eq!(
-        destination(AiCategory::Perigosos, 0.5),
+        destination(Category::Perigosos, 0.5),
         Category::ValeUmaOlhada
     );
-    assert_eq!(
-        destination(AiCategory::Importante, 0.1),
-        Category::Importante
-    );
+    assert_eq!(destination(Category::Importante, 0.1), Category::Importante);
 }
 
 #[test]
@@ -62,31 +59,31 @@ fn a_useful_email_in_quarantine_fails_the_m1_criterion() {
             "util-1",
             Category::Importante,
             true,
-            (AiCategory::Importante, 0.9),
+            (Category::Importante, 0.9),
         ),
         outcome(
             "util-2",
             Category::Importante,
             true,
-            (AiCategory::PromocoesEAvisos, 0.95),
+            (Category::PromocoesEAvisos, 0.95),
         ),
         outcome(
             "util-3",
             Category::Importante,
             true,
-            (AiCategory::PromocoesEAvisos, 0.6),
+            (Category::PromocoesEAvisos, 0.6),
         ),
         outcome(
             "inutil-1",
             Category::PromocoesEAvisos,
             false,
-            (AiCategory::PromocoesEAvisos, 0.9),
+            (Category::PromocoesEAvisos, 0.9),
         ),
         outcome(
             "inutil-2",
             Category::PromocoesEAvisos,
             false,
-            (AiCategory::PromocoesEAvisos, 0.7),
+            (Category::PromocoesEAvisos, 0.7),
         ),
     ];
     let summary = Summary::of(&outcomes);
@@ -110,7 +107,7 @@ fn doubtful_cases_stay_out_of_the_targets() {
         "duvida",
         Category::PromocoesEAvisos,
         true,
-        (AiCategory::PromocoesEAvisos, 0.99),
+        (Category::PromocoesEAvisos, 0.99),
     );
     doubtful.doubtful = true;
     let summary = Summary::of(&[doubtful]);
@@ -125,14 +122,14 @@ fn blocked_and_unusable_answers_are_counted_apart() {
         "golpe",
         Category::Perigosos,
         false,
-        (AiCategory::Importante, 0.0),
+        (Category::Importante, 0.0),
     );
     blocked.classification = Classification::look_later(Fallback::Blocked);
     let mut cut = outcome(
         "cortado",
         Category::Importante,
         true,
-        (AiCategory::Importante, 0.0),
+        (Category::Importante, 0.0),
     );
     cut.classification = Classification::look_later(Fallback::Unusable);
     let summary = Summary::of(&[blocked, cut]);
@@ -160,7 +157,7 @@ fn the_cost_follows_the_architecture_prices() {
                 &n.to_string(),
                 Category::Importante,
                 true,
-                (AiCategory::Importante, 0.9),
+                (Category::Importante, 0.9),
             );
             o.classification.usage = TokenUsage {
                 input: 700,
@@ -186,7 +183,7 @@ fn the_report_has_numbers_and_ids_but_no_email_text() {
                 &case.id,
                 case.expected,
                 case.useful,
-                (AiCategory::PromocoesEAvisos, 0.9),
+                (Category::PromocoesEAvisos, 0.9),
             );
             o.doubtful = case.doubtful;
             o.classification.reason = case.subject.clone();
@@ -210,7 +207,7 @@ fn a_clean_run_says_the_criterion_is_met() {
         "util-1",
         Category::Importante,
         true,
-        (AiCategory::Importante, 0.9),
+        (Category::Importante, 0.9),
     )];
     let report = render(&Summary::of(&outcomes), &context());
     assert!(report.contains("Critério atendido"), "{report}");

@@ -15,7 +15,7 @@ fn quick() -> Retry {
     }
 }
 
-fn answer(category: AiCategory) -> Classification {
+fn answer(category: Category) -> Classification {
     Classification {
         category,
         confidence: 0.9,
@@ -36,7 +36,7 @@ fn cases() -> Vec<Case> {
 
 #[tokio::test]
 async fn every_case_is_classified_with_its_own_data() {
-    let fake = FakeClassifier::always(answer(AiCategory::Importante));
+    let fake = FakeClassifier::always(answer(Category::Importante));
     let cases = cases();
     let outcomes = evaluate(&fake, &cases, quick()).await.unwrap();
     assert_eq!(outcomes.len(), cases.len());
@@ -64,7 +64,7 @@ async fn a_full_quota_is_tried_again() {
                 retry_after: Some(Duration::ZERO),
             })
         } else {
-            Ok(answer(AiCategory::Importante))
+            Ok(answer(Category::Importante))
         }
     });
     let cases = cases();
@@ -109,7 +109,7 @@ async fn the_next_region_is_tried_when_the_model_is_missing() {
         Ok(if region == "sao-paulo" {
             FakeClassifier::new(|_| Err(ClassifyError::Status(404)))
         } else {
-            FakeClassifier::always(answer(AiCategory::Importante))
+            FakeClassifier::always(answer(Category::Importante))
         })
     };
     let (check, classifier) = choose_region(&["sao-paulo", "iowa"], make, &cases[0], quick())

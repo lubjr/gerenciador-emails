@@ -5,6 +5,7 @@
 //! public, so no real sender or subject may appear in the file.
 
 use serde::Deserialize;
+pub use triador_core::category::Category;
 
 /// The base as it is kept in the repository.
 const BASE: &str = include_str!("../fixtures/base.toml");
@@ -17,20 +18,6 @@ pub enum Source {
     Cliente,
     /// A short case we wrote ourselves.
     Nossos,
-}
-
-/// The category the app should give the message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Category {
-    /// Importante.
-    Importante,
-    /// Vale uma olhada.
-    ValeUmaOlhada,
-    /// Promoções e avisos.
-    PromocoesEAvisos,
-    /// Perigosos.
-    Perigosos,
 }
 
 /// One example message and what the triage should do with it.

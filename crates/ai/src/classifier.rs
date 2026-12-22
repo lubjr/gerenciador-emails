@@ -4,112 +4,12 @@ use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
-use serde::Deserialize;
+pub use triador_core::category::{Category, EmailKind};
 use triador_core::sensitive::Sensitive;
+use triador_core::triage::AiAnswer;
 
 /// How many characters of the text go to the classifier, at most (Arq 7.4).
 pub const BODY_LIMIT: usize = 1500;
-
-/// The four categories the app shows (RF06).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Category {
-    /// Importante.
-    Importante,
-    /// Vale uma olhada. Where everything doubtful goes (RN01).
-    ValeUmaOlhada,
-    /// Promoções e avisos.
-    PromocoesEAvisos,
-    /// Perigosos.
-    Perigosos,
-}
-
-impl Category {
-    /// Every category, in the order the app shows them.
-    pub const ALL: [Self; 4] = [
-        Self::Importante,
-        Self::ValeUmaOlhada,
-        Self::PromocoesEAvisos,
-        Self::Perigosos,
-    ];
-
-    /// The name used in the answer's JSON.
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Importante => "importante",
-            Self::ValeUmaOlhada => "vale-uma-olhada",
-            Self::PromocoesEAvisos => "promocoes-e-avisos",
-            Self::Perigosos => "perigosos",
-        }
-    }
-}
-
-/// What kind of email it is, so onboarding choices can become rules about
-/// kinds (P7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum EmailKind {
-    /// Payments, bills, invoices, bank slips.
-    Dinheiro,
-    /// Access codes, account alerts, domains.
-    ContaESeguranca,
-    /// Signed or sent documents.
-    Documentos,
-    /// The person's own projects.
-    MeusProjetos,
-    /// Something about the person, such as profile views.
-    InteressePessoal,
-    /// Offers and discounts.
-    Promocao,
-    /// Newsletters and generic notices.
-    Newsletter,
-    /// Job alerts and job market content.
-    Vagas,
-    /// Social network notifications.
-    RedeSocial,
-    /// Product news and event invites.
-    NovidadesDeProduto,
-    /// A scam or phishing attempt.
-    Golpe,
-    /// Anything else.
-    Outro,
-}
-
-impl EmailKind {
-    /// Every kind.
-    pub const ALL: [Self; 12] = [
-        Self::Dinheiro,
-        Self::ContaESeguranca,
-        Self::Documentos,
-        Self::MeusProjetos,
-        Self::InteressePessoal,
-        Self::Promocao,
-        Self::Newsletter,
-        Self::Vagas,
-        Self::RedeSocial,
-        Self::NovidadesDeProduto,
-        Self::Golpe,
-        Self::Outro,
-    ];
-
-    /// The name used in the answer's JSON.
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Dinheiro => "dinheiro",
-            Self::ContaESeguranca => "conta-e-seguranca",
-            Self::Documentos => "documentos",
-            Self::MeusProjetos => "meus-projetos",
-            Self::InteressePessoal => "interesse-pessoal",
-            Self::Promocao => "promocao",
-            Self::Newsletter => "newsletter",
-            Self::Vagas => "vagas",
-            Self::RedeSocial => "rede-social",
-            Self::NovidadesDeProduto => "novidades-de-produto",
-            Self::Golpe => "golpe",
-            Self::Outro => "outro",
-        }
-    }
-}
 
 /// What goes to the classifier for one email: sender, subject, the start
 /// of the text and the signals of the earlier layers (Arq 6.1, layer 6).
@@ -199,6 +99,20 @@ impl Classification {
             kind: EmailKind::Outro,
             fallback: Some(why),
             usage: TokenUsage::default(),
+        }
+    }
+
+    /// The answer as the domain's decision rules take it: one that went to
+    /// "Vale uma olhada" by RN01 is unusable there too.
+    pub fn answer(&self) -> AiAnswer {
+        match self.fallback {
+            Some(_) => AiAnswer::Unusable,
+            None => AiAnswer::Usable {
+                category: self.category,
+                confidence: self.confidence,
+                reason: self.reason.clone(),
+                kind: self.kind,
+            },
         }
     }
 }
@@ -335,6 +249,31 @@ mod tests {
             assert_eq!(fallback.fallback, Some(why));
             assert!(!fallback.reason.to_lowercase().contains("incerteza"));
         }
+    }
+
+    #[test]
+    fn a_fallback_is_unusable_for_the_domain() {
+        for why in [Fallback::Blocked, Fallback::Unusable] {
+            assert_eq!(Classification::look_later(why).answer(), AiAnswer::Unusable);
+        }
+        let answer = Classification {
+            category: Category::Perigosos,
+            confidence: 0.9,
+            reason: "motivo".into(),
+            kind: EmailKind::Golpe,
+            fallback: None,
+            usage: TokenUsage::default(),
+        }
+        .answer();
+        assert_eq!(
+            answer,
+            AiAnswer::Usable {
+                category: Category::Perigosos,
+                confidence: 0.9,
+                reason: "motivo".into(),
+                kind: EmailKind::Golpe,
+            }
+        );
     }
 
     #[test]
