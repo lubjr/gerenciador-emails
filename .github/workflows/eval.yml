@@ -83,15 +83,22 @@ jobs:
           target/release/triador-eval --projeto triador-teste
           --regiao "$REGIAO"
           --modelo gemini-3.5-flash-lite --filtros padrao
+      # O projeto de teste não tem o 2.5-flash-lite na us (404 na primeira
+      # rodada). Ele tenta a us e cai para o global, o plano B aprovado,
+      # com o cache desligado no projeto. Vale só para a avaliação: o
+      # relatório diz a região usada. Uma falha aqui não pula os passos
+      # seguintes.
       - name: Engine with gemini-2.5-flash-lite
+        continue-on-error: true
         env:
           TRIADOR_VERTEX_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: >-
           target/release/triador-eval --projeto triador-teste
-          --regiao "$REGIAO"
+          --regiao "$REGIAO" --regiao global
           --modelo gemini-2.5-flash-lite --filtros padrao
       # O Flash normal só como referência (Arq 7.2): não é opção do app.
-      # Se a região não tiver o modelo, o passo falha sem reprovar o job.
+      # Se a região não tiver o modelo, o passo falha sem reprovar o job e
+      # sem pular o seguinte.
       - name: Engine with gemini-3.5-flash (reference only)
         continue-on-error: true
         env:
