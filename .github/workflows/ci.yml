@@ -124,6 +124,11 @@ jobs:
       # O CLI do Tauri acha app/tauri.conf.json a partir da raiz.
       - name: Build installer
         shell: bash
+        # O app usa o SQLCipher, que compila o OpenSSL. O perl do Git Bash
+        # não tem os módulos que o Configure do OpenSSL pede; o Strawberry
+        # Perl do runner tem, e é o que os outros jobs do Windows usam.
+        env:
+          OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
         run: ./ui/node_modules/.bin/tauri build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
