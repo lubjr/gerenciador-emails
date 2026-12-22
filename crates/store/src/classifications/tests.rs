@@ -103,6 +103,7 @@ fn by_layer(id: &str, category: Category) -> Classified {
             code: false,
         },
         ai: None,
+        leaves_at: None,
     }
 }
 
@@ -124,6 +125,7 @@ fn by_ai(id: &str, category: Category) -> Classified {
             output: 40,
             thinking: 0,
         }),
+        leaves_at: None,
     }
 }
 
@@ -435,6 +437,7 @@ fn by_cost_cap(id: &str) -> Classified {
             code: false,
         },
         ai: None,
+        leaves_at: None,
     }
 }
 
@@ -654,4 +657,85 @@ fn the_triage_reads_back_what_it_needs() {
             stopped: 1
         }
     );
+}
+
+/// An access code of layer 3 that leaves at `leaves_at`.
+fn code(id: &str, leaves_at: OffsetDateTime) -> Classified {
+    let mut code = by_layer(id, Category::Importante);
+    code.decision.kind = EmailKind::ContaESeguranca;
+    code.decision.code = true;
+    code.leaves_at = Some(leaves_at);
+    code
+}
+
+#[test]
+fn a_code_needs_its_time_and_only_a_code_has_one() {
+    let mut mailbox = mailbox();
+    let account = mailbox.account;
+    save_page(
+        &mut mailbox.connection,
+        account,
+        &inbox_page(&[("a", 10)]),
+        &[],
+        at(13),
+    )
+    .unwrap();
+    let mut no_time = code("a", at(14));
+    no_time.leaves_at = None;
+    let mut not_a_code = by_layer("a", Category::Importante);
+    not_a_code.leaves_at = Some(at(14));
+
+    for wrong in [no_time, not_a_code] {
+        let result = save(&mut mailbox.connection, account, &[wrong], at(13));
+        assert!(matches!(result, Err(StoreError::BadClassification)));
+    }
+}
+
+#[test]
+fn an_expired_code_leaves_once_and_only_from_the_inbox() {
+    let mut mailbox = mailbox();
+    let account = mailbox.account;
+    let page = inbox_page(&[("vence", 10), ("depois", 10), ("velho", 1)]);
+    save_page(
+        &mut mailbox.connection,
+        account,
+        &page,
+        &[
+            code("vence", at(14)),
+            code("depois", at(20)),
+            // Its time already passed when it was sorted.
+            code("velho", at(2)),
+        ],
+        at(13),
+    )
+    .unwrap();
+
+    // The old one went straight out, with no time left to keep.
+    assert_eq!(shown(&mailbox, FolderRole::Promotions), 1);
+    let old = classification_of(&mailbox.connection, account, &id("velho"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(old.leaves_at, None);
+    assert_eq!(
+        queue_expired_codes(&mut mailbox.connection, account, at(13)).unwrap(),
+        0
+    );
+    assert_eq!(
+        queue_expired_codes(&mut mailbox.connection, account, at(15)).unwrap(),
+        1
+    );
+    assert_eq!(shown(&mailbox, FolderRole::Promotions), 2);
+    assert_eq!(
+        queue_expired_codes(&mut mailbox.connection, account, at(16)).unwrap(),
+        0,
+        "each code leaves once"
+    );
+    let left = classification_of(&mailbox.connection, account, &id("vence"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(left.leaves_at, None);
+    let waiting = classification_of(&mailbox.connection, account, &id("depois"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(waiting.leaves_at, Some(at(20)));
 }

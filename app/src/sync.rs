@@ -153,6 +153,7 @@ pub async fn log_rounds(mut state: tokio::sync::watch::Receiver<SchedulerState>)
             ai_fallbacks = now.last_triage.fallbacks,
             left_pending = now.last_triage.left_pending,
             ai_tokens = now.last_triage.tokens,
+            expired_codes = now.last_expired_codes,
             "sync round"
         );
     }

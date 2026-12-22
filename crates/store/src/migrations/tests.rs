@@ -352,13 +352,14 @@ fn released_migrations_are_never_edited() {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             })
     }
-    let released: [u64; 6] = [
+    let released: [u64; 7] = [
         RELEASED_0001,
         RELEASED_0002,
         RELEASED_0003,
         RELEASED_0004,
         RELEASED_0005,
         RELEASED_0006,
+        RELEASED_0007,
     ];
     for (index, expected) in released.iter().enumerate() {
         assert_eq!(
@@ -376,3 +377,4 @@ const RELEASED_0004: u64 = 15262463622335479924;
 const RELEASED_0003: u64 = 15332023379633679519;
 const RELEASED_0005: u64 = 13198990291472845768;
 const RELEASED_0006: u64 = 3012944497090059932;
+const RELEASED_0007: u64 = 12492797328080818989;

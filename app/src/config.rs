@@ -13,7 +13,7 @@
 //!   "first_organization_days": 30,
 //!   "rhythm": { "window_open_seconds": 60, "window_closed_seconds": 300, "first_retry_seconds": 5 },
 //!   "ai": { "project_id": "...", "region": "us", "model": "gemini-3.5-flash-lite" },
-//!   "triage": { "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 } }
+//!   "triage": { "ai_calls_at_once": 4, "cutoffs": { "promotions": 0.85, "danger": 0.85 }, "code_hours": 6 }
 //! }
 //! ```
 //!
@@ -68,6 +68,8 @@ pub struct TriageValues {
     ai_calls_at_once: usize,
     #[serde(default)]
     cutoffs: Cutoffs,
+    #[serde(default = "default_code_hours")]
+    code_hours: u64,
 }
 
 impl Default for TriageValues {
@@ -75,8 +77,13 @@ impl Default for TriageValues {
         Self {
             ai_calls_at_once: default_calls(),
             cutoffs: Cutoffs::default(),
+            code_hours: default_code_hours(),
         }
     }
+}
+
+fn default_code_hours() -> u64 {
+    TriageSettings::default().code_life.as_secs() / 3600
 }
 
 fn default_calls() -> usize {
@@ -188,6 +195,11 @@ impl AppConfig {
         if config.triage.ai_calls_at_once == 0 {
             return Err(ConfigError::Invalid("the triage makes no AI call".into()));
         }
+        if config.triage.code_hours == 0 {
+            return Err(ConfigError::Invalid(
+                "an access code would leave the inbox at once".into(),
+            ));
+        }
         if let Some(ai) = &config.ai {
             GeminiConfig::new(ai.project_id.clone(), ai.region, ai.model)
                 .map_err(|_| ConfigError::Invalid("the AI project ID is not valid".into()))?;
@@ -209,6 +221,7 @@ impl AppConfig {
         TriageSettings {
             concurrency: self.triage.ai_calls_at_once,
             cutoffs: self.triage.cutoffs,
+            code_life: Duration::from_secs(self.triage.code_hours * 3600),
             ..TriageSettings::default()
         }
     }
@@ -247,7 +260,7 @@ mod tests {
                 "first_organization_days": 15,
                 "rhythm": { "window_open_seconds": 30, "window_closed_seconds": 600, "first_retry_seconds": 2 },
                 "ai": { "project_id": "projeto-inventado", "region": "global", "model": "gemini-3.5-flash-lite" },
-                "triage": { "ai_calls_at_once": 2, "cutoffs": { "promotions": 0.9 } }
+                "triage": { "ai_calls_at_once": 2, "cutoffs": { "promotions": 0.9 }, "code_hours": 8 }
             }"#,
         )
         .unwrap();
@@ -258,6 +271,7 @@ mod tests {
         assert_eq!(triage.concurrency, 2);
         assert_eq!(triage.cutoffs.promotions(), 0.9);
         assert_eq!(triage.cutoffs.danger(), 0.85);
+        assert_eq!(triage.code_life, Duration::from_secs(8 * 3600));
         assert_eq!(config.first_organization_days, 15);
         assert_eq!(config.rhythm().window_closed, Duration::from_secs(600));
     }
@@ -279,6 +293,7 @@ mod tests {
             r#"{ "outlook": { "client_id": "abc" }, "first_organization_days": 0 }"#,
             r#"{ "outlook": { "client_id": "abc" }, "rhythm": { "window_open_seconds": 0, "window_closed_seconds": 300, "first_retry_seconds": 5 } }"#,
             r#"{ "outlook": { "client_id": "abc" }, "triage": { "ai_calls_at_once": 0 } }"#,
+            r#"{ "outlook": { "client_id": "abc" }, "triage": { "code_hours": 0 } }"#,
             r#"{ "outlook": { "client_id": "abc" }, "triage": { "cutoffs": { "promotions": 0.3 } } }"#,
             r#"{ "outlook": { "client_id": "abc" }, "ai": { "project_id": "Projeto Inventado" } }"#,
         ] {
