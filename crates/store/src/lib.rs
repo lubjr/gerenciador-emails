@@ -6,6 +6,7 @@
 
 mod cipher;
 pub mod first_organization;
+pub mod lists;
 mod migrations;
 pub mod mirror;
 pub mod queue;

@@ -16,7 +16,7 @@ O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (
 - Tabelas `STRICT`, com chaves estrangeiras ligadas em toda conexão.
 - Nada é apagado do banco no M2. Apagar a cópia local (RF30) é do M5.
 
-## Tabelas (versão 3)
+## Tabelas (versão 4)
 
 | Tabela | O que guarda |
 |---|---|
@@ -27,6 +27,7 @@ O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (
 | `delta_state` | O cursor da leitura incremental de cada pasta. |
 | `operations` | A fila de operações: o e-mail, a pasta de origem e a de destino, e o estado (`pending`, `done` ou `discarded`). Quando uma operação é feita, a pasta do Outlook do e-mail passa a ser a de destino, para a próxima operação do mesmo e-mail sair dali. |
 | `first_organization` | A primeira organização de cada conta: desde quando, estado (`running`, `paused` ou `finished`), feitos e total. Cada página da Caixa de Entrada grava os e-mails, os movimentos e o progresso na mesma transação. |
+| `sender_lists` | As listas "sempre importante" (`important`) e "sempre tirar da caixa" (`remove`) de cada conta: um endereço ou um domínio, em minúsculas e com o domínio em Punycode, a lista, quem pôs (`setup` ou `user`) e quando. Cada valor fica numa lista só; pôr na outra muda de lista. |
 | `email_search` | Índice FTS5 por nome e endereço do remetente e por assunto, sem acento. Ele guarda só os termos; gatilhos em `emails` o mantêm igual à tabela. |
 
 ## Gravação do espelho

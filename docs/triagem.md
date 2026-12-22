@@ -15,7 +15,7 @@ O e-mail passa pelas camadas nesta ordem. A primeira que decide encerra a triage
 | 5 | Regras locais | M3-09 |
 | 6 | IA | M3-10 |
 
-A camada 1 já está pronta (abaixo); as camadas 2 a 5 ainda estão vazias.
+As camadas 1 e 2 já estão prontas (abaixo); as camadas 3 a 5 ainda estão vazias.
 
 Um sinal é uma frase curta escrita pelo app, nunca texto do e-mail. Ele pode ter uma marca:
 
@@ -38,6 +38,13 @@ Cada sinal vem de uma evidência própria, para um fato só nunca valer dois.
 Com dois sinais, a camada decide Perigosos, com motivo que começa por "Possível golpe" (RN06). Com um, ele segue como sinal técnico para as outras camadas e para a IA.
 
 Conhecidos são os remetentes das listas e os que já mandaram e-mail aprovado no SPF e no DKIM e classificado como Importante. Quem monta essa lista é o app; a core só compara.
+
+## Camada 2: listas fixas
+
+- **Sempre importante:** decide Importante. Se a camada 1 deu sinal técnico de golpe, a lista não decide: dá um sinal de importância e a IA decide com as regras abaixo, então Perigosos ainda vence (RN03). Um remetente da lista com autenticação reprovada já chega com o sinal de remetente imitado da camada 1.
+- **Sempre tirar da caixa:** decide Promoções e avisos, mas só se o e-mail não tem assunto protegido (a camada 3 responde, RN10 e D36) nem sinal técnico de golpe. Senão, dá um sinal simples e segue.
+- Um endereço numa lista vence o domínio dele na outra. Um domínio pega todos os endereços dele e dos subdomínios.
+- Os remetentes das duas listas entram nos conhecidos da camada 1.
 
 ## Regras sobre a resposta da IA
 
