@@ -129,5 +129,24 @@ pub enum MoveOutcome {
     AlreadyThere,
 }
 
+/// Keeps the items inside only when the port has
+/// [`MailConnector::delete_permanently`], that is, when this crate is built
+/// with `permanent-delete`. An adapter wraps its `delete_permanently` in it,
+/// so its impl follows the port's feature and not its own.
+#[cfg(feature = "permanent-delete")]
+#[macro_export]
+macro_rules! with_permanent_delete {
+    ($($item:tt)*) => { $($item)* };
+}
+
+/// Keeps the items inside only when the port has `delete_permanently`,
+/// that is, when this crate is built with `permanent-delete`. In this
+/// build it does not, so the items are dropped.
+#[cfg(not(feature = "permanent-delete"))]
+#[macro_export]
+macro_rules! with_permanent_delete {
+    ($($item:tt)*) => {};
+}
+
 #[cfg(test)]
 mod tests;

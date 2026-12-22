@@ -352,7 +352,37 @@ pub fn count_by_folder(
     let counted: Vec<(String, i64)> = statement
         .query_map([account.0], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    Ok(FolderRole::ALL
+    Ok(every_role(&counted))
+}
+
+/// How many emails the provider last reported in each followed folder that
+/// arrived at `since` or later, leaving out the ones outside them. Every
+/// role is listed, with zero when empty.
+///
+/// This is the count to hold against the provider's own count of the same
+/// folder and days: it goes by the folder the delta saw, not the one the
+/// app shows while a move waits in the queue.
+pub fn count_by_provider_folder_since(
+    connection: &Connection,
+    account: AccountId,
+    since: OffsetDateTime,
+) -> Result<Vec<(FolderRole, u64)>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT f.role, count(e.id) FROM folders f
+         LEFT JOIN emails e ON e.outlook_folder_id = f.id AND e.outside_tracked = 0
+                            AND e.received_at >= ?2
+         WHERE f.account_id = ?1 GROUP BY f.role",
+    )?;
+    let counted: Vec<(String, i64)> = statement
+        .query_map(params![account.0, date_text(since)?], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(every_role(&counted))
+}
+
+fn every_role(counted: &[(String, i64)]) -> Vec<(FolderRole, u64)> {
+    FolderRole::ALL
         .into_iter()
         .map(|role| {
             let count = counted
@@ -361,7 +391,7 @@ pub fn count_by_folder(
                 .map_or(0, |(_, count)| u64::try_from(*count).unwrap_or(0));
             (role, count)
         })
-        .collect())
+        .collect()
 }
 
 /// One page of the emails the app shows in `role`, newest first. Pass the

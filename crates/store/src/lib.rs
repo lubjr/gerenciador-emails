@@ -17,4 +17,4 @@ pub use rusqlite::Connection;
 
 pub use cipher::{CACHE_SIZE_KIB, DatabaseKey, StoreError, open};
 pub use migrations::{SCHEMA_VERSION, migrate};
-pub use vault::{KeyVault, database_path, open_with_vault};
+pub use vault::{KeyVault, database_path, delete_database, open_with_vault};

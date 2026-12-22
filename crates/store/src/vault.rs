@@ -63,6 +63,14 @@ impl KeyVault {
     fn save(&self, key: &DatabaseKey) -> Result<(), StoreError> {
         self.entry.set_secret(&key.0).map_err(StoreError::Vault)
     }
+
+    /// Removes the saved key. Nothing can read the old database after this.
+    fn forget(&self) -> Result<(), StoreError> {
+        match self.entry.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+            Err(error) => Err(StoreError::Vault(error)),
+        }
+    }
 }
 
 impl std::fmt::Debug for KeyVault {
@@ -109,6 +117,28 @@ pub fn open_with_vault(path: &Path, vault: &KeyVault) -> Result<Connection, Stor
     let mut connection = open(path, Some(&key))?;
     migrate(&mut connection)?;
     Ok(connection)
+}
+
+/// Deletes the database at `path` and then its key, as disconnecting the
+/// account will (RF29). Missing pieces are skipped, so it can run twice.
+///
+/// The file goes first: a key without its file is harmless, and the next
+/// start makes a new database with it.
+pub fn delete_database(path: &Path, vault: &KeyVault) -> Result<(), StoreError> {
+    let mut files = vec![path.to_path_buf()];
+    for suffix in ["-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        files.push(PathBuf::from(name));
+    }
+    for file in files {
+        match std::fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(StoreError::Io(error)),
+        }
+    }
+    vault.forget()
 }
 
 #[cfg(test)]
