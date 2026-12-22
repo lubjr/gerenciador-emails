@@ -274,6 +274,17 @@ impl MailConnector for Mailbox {
         email.1 = folder.as_str().to_owned();
         Ok(MoveOutcome::Moved)
     }
+
+    async fn move_messages(
+        &self,
+        moves: &[(MessageId, FolderId)],
+    ) -> ConnectorResult<Vec<ConnectorResult<MoveOutcome>>> {
+        let mut results = Vec::with_capacity(moves.len());
+        for (message, folder) in moves {
+            results.push(self.move_message(message, folder).await);
+        }
+        Ok(results)
+    }
 }
 
 fn invented(id: &MessageId, folder: &str, received_at: OffsetDateTime) -> MessageDetails {

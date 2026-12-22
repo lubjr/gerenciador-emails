@@ -76,9 +76,16 @@ Para cada movimento, o executor olha onde a última delta viu o e-mail:
 - **Em outra pasta acompanhada, ou sumido:** a pessoa mexeu no Outlook antes. A operação é descartada e o app mostra a pasta do Outlook (regra P6).
 - **Fora das pastas acompanhadas, sem a delta dizer para onde foi:** o executor pergunta ao Outlook onde o e-mail está, com uma leitura dos detalhes. Se está no destino, a operação foi do app; se não, a pessoa venceu.
 
-Sem conexão ou com novo login, o executor para e a operação fica pendente para a próxima rodada. Um 429 com espera de até 60 segundos é esperado, e o movimento vai de novo, até três vezes; uma espera maior para o executor. Uma recusa que o executor não entende descarta só aquela operação, para não segurar as seguintes.
+Os movimentos que precisam ir ao Outlook vão juntos, até 20 por chamada, pelo `$batch` do Graph (`MailConnector::move_messages`; M3-15). Cada resposta é tratada à parte:
 
-Operações do mesmo e-mail rodam em ordem, cada uma saindo de onde a anterior deixou. A operação feita fica marcada, para a delta seguinte não tratar o movimento como ação da pessoa (RF05, no M6).
+- **Feito:** a operação é marcada como feita.
+- **E-mail sumido (404):** só aquela operação é descartada.
+- **429 num item:** o cliente do Graph espera e manda de novo só os itens retidos. Se ainda vier 429 com espera de até 60 segundos, o executor espera e manda de novo só esses, até três vezes; uma espera maior para o executor com eles pendentes.
+- **Recusa que o executor não entende:** descarta só aquela operação, para não segurar as seguintes.
+
+Sem conexão ou com novo login, o executor para e as operações ficam pendentes para a próxima rodada. No lote, o adaptador do Outlook não lê a pasta antes de mover: a conferência é a da delta, acima, e mover para a pasta onde o e-mail já está não muda nada.
+
+Operações do mesmo e-mail rodam em ordem, cada uma saindo de onde a anterior deixou: um lote leva cada e-mail uma vez só. A operação feita fica marcada, para a delta seguinte não tratar o movimento como ação da pessoa (RF05, no M6).
 
 ## Ritmo
 

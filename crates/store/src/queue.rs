@@ -115,48 +115,57 @@ pub fn next_pending(
     connection: &Connection,
     account: AccountId,
 ) -> Result<Option<PendingMove>, StoreError> {
-    let found = connection
-        .query_row(
-            "SELECT o.id, e.provider_id, t.provider_id, o.from_folder_id, o.to_folder_id,
-                    e.outlook_folder_id, e.outside_tracked
-             FROM operations o
-             JOIN emails e ON e.id = o.email_id
-             JOIN folders t ON t.id = o.to_folder_id
-             WHERE e.account_id = ?1 AND o.state = 'pending'
-             ORDER BY o.id LIMIT 1",
-            [account.0],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, i64>(5)?,
-                    row.get::<_, bool>(6)?,
-                ))
-            },
-        )
-        .optional()?;
-    Ok(found.map(
-        |(operation, email, destination, from, to, outlook, outside)| {
-            let place = if outside {
-                ProviderPlace::Unknown
-            } else if outlook == to {
-                ProviderPlace::Destination
-            } else if outlook == from {
-                ProviderPlace::Origin
-            } else {
-                ProviderPlace::Elsewhere
-            };
-            PendingMove {
-                id: OperationId(operation),
-                email: MessageId::new(email),
-                destination: FolderId::new(destination),
-                place,
-            }
-        },
-    ))
+    Ok(pending_moves(connection, account, 1)?.pop())
+}
+
+/// Up to `limit` pending moves of `account`, oldest first, each with where
+/// the delta last saw its email. Two moves of one email both come, but the
+/// later one's place is only right once the earlier one is done or
+/// dropped, so a caller sends a batch with each email once.
+pub fn pending_moves(
+    connection: &Connection,
+    account: AccountId,
+    limit: u32,
+) -> Result<Vec<PendingMove>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT o.id, e.provider_id, t.provider_id, o.from_folder_id, o.to_folder_id,
+                e.outlook_folder_id, e.outside_tracked
+         FROM operations o
+         JOIN emails e ON e.id = o.email_id
+         JOIN folders t ON t.id = o.to_folder_id
+         WHERE e.account_id = ?1 AND o.state = 'pending'
+         ORDER BY o.id LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![account.0, limit], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, bool>(6)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (operation, email, destination, from, to, outlook, outside) = row?;
+        let place = if outside {
+            ProviderPlace::Unknown
+        } else if outlook == to {
+            ProviderPlace::Destination
+        } else if outlook == from {
+            ProviderPlace::Origin
+        } else {
+            ProviderPlace::Elsewhere
+        };
+        Ok(PendingMove {
+            id: OperationId(operation),
+            email: MessageId::new(email),
+            destination: FolderId::new(destination),
+            place,
+        })
+    })
+    .collect()
 }
 
 /// The provider has the email in the move's folder: the move is marked

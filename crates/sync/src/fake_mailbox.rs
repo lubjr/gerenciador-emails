@@ -29,6 +29,7 @@ pub(crate) struct Calls {
     pub(crate) ensure_folder: usize,
     pub(crate) folder_parent: usize,
     pub(crate) move_message: usize,
+    pub(crate) move_messages: usize,
     pub(crate) delete_permanently: usize,
 }
 
@@ -42,6 +43,7 @@ impl Calls {
             + self.ensure_folder
             + self.folder_parent
             + self.move_message
+            + self.move_messages
             + self.delete_permanently
     }
 }
@@ -75,6 +77,11 @@ struct State {
     stall_after: Option<usize>,
     /// Emails whose details always fail, each with its error.
     broken_details: HashMap<MessageId, ConnectorError>,
+    /// Emails whose next moves in a batch fail, each with its errors in
+    /// order, as Graph answers one call of a `$batch`.
+    failing_moves: HashMap<MessageId, Vec<ConnectorError>>,
+    /// How many moves each batched move call carried.
+    batch_sizes: Vec<usize>,
 }
 
 struct Folder {
@@ -138,6 +145,8 @@ impl Default for FakeMailbox {
                 stall_at: None,
                 stall_after: None,
                 broken_details: HashMap::new(),
+                failing_moves: HashMap::new(),
+                batch_sizes: Vec::new(),
             }),
         }
     }
@@ -282,6 +291,21 @@ impl FakeMailbox {
 
     /// The details of `id` fail with `error` in every read, while the other
     /// emails of the same call read fine.
+    /// The next move of `id` in a batch fails with `error`, once. Called
+    /// again, the errors come in order.
+    pub(crate) fn fail_move(&self, id: &MessageId, error: ConnectorError) {
+        self.lock()
+            .failing_moves
+            .entry(id.clone())
+            .or_default()
+            .push(error);
+    }
+
+    /// How many moves each batched move call carried, in order.
+    pub(crate) fn batch_sizes(&self) -> Vec<usize> {
+        self.lock().batch_sizes.clone()
+    }
+
     pub(crate) fn break_details(&self, id: &MessageId, error: ConnectorError) {
         self.lock().broken_details.insert(id.clone(), error);
     }
@@ -590,6 +614,36 @@ impl MailConnector for FakeMailbox {
             std::future::pending::<()>().await;
         }
         outcome
+    }
+
+    async fn move_messages(
+        &self,
+        moves: &[(MessageId, FolderId)],
+    ) -> ConnectorResult<Vec<ConnectorResult<MoveOutcome>>> {
+        self.begin(|calls| &mut calls.move_messages).await?;
+        let (results, stalled) = {
+            let mut state = self.lock();
+            state.batch_sizes.push(moves.len());
+            let results = moves
+                .iter()
+                .map(|(message, folder)| {
+                    if let Some(errors) = state.failing_moves.get_mut(message)
+                        && !errors.is_empty()
+                    {
+                        return Err(errors.remove(0));
+                    }
+                    if !state.folders.contains_key(folder) {
+                        return Err(ConnectorError::NotFound);
+                    }
+                    state.move_to(message, folder)
+                })
+                .collect();
+            (results, state.stall_after == Some(state.calls.total()))
+        };
+        if stalled {
+            std::future::pending::<()>().await;
+        }
+        Ok(results)
     }
 
     async fn folder_parent(&self, folder: &FolderId) -> ConnectorResult<FolderId> {

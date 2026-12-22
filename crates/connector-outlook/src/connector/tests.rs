@@ -964,3 +964,134 @@ async fn an_account_without_an_id_is_an_unexpected_answer() {
 
     assert!(matches!(result, Err(ConnectorError::Unexpected(_))));
 }
+
+/// Plays `$batch` for moves: every move is made but the one of `gone`,
+/// which is not found, and the one of `busy`, throttled the first time it
+/// is sent. It records how many moves each `$batch` call carried.
+#[derive(Default)]
+struct Moves {
+    busy_seen: StdMutex<bool>,
+    sizes: StdMutex<Vec<usize>>,
+}
+
+impl Respond for &'static Moves {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let calls = body["requests"].as_array().unwrap();
+        self.sizes.lock().unwrap().push(calls.len());
+        let responses: Vec<Value> = calls
+            .iter()
+            .map(|call| {
+                assert_eq!(call["method"], "POST");
+                assert_eq!(call["body"]["destinationId"], "folder-promotions");
+                let url = call["url"].as_str().unwrap();
+                let id = url
+                    .strip_prefix("/me/messages/")
+                    .and_then(|rest| rest.strip_suffix("/move"))
+                    .unwrap();
+                match id {
+                    "gone" => json!({ "id": call["id"], "status": 404,
+                        "body": { "error": { "code": "ErrorItemNotFound", "message": "invented" } } }),
+                    "busy" if !std::mem::replace(&mut *self.busy_seen.lock().unwrap(), true) => {
+                        json!({ "id": call["id"], "status": 429,
+                            "headers": { "Retry-After": "0" },
+                            "body": { "error": { "code": "TooManyRequests", "message": "invented" } } })
+                    }
+                    _ => json!({ "id": call["id"], "status": 201,
+                        "body": { "id": id, "parentFolderId": "folder-promotions" } }),
+                }
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "responses": responses }))
+    }
+}
+
+async fn moves_server(moves: &'static Moves) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1.0/$batch"))
+        .respond_with(moves)
+        .mount(&server)
+        .await;
+    server
+}
+
+fn to_promotions(ids: &[String]) -> Vec<(MessageId, FolderId)> {
+    ids.iter()
+        .map(|id| (MessageId::new(id), FolderId::new("folder-promotions")))
+        .collect()
+}
+
+#[tokio::test]
+async fn forty_five_moves_go_in_three_calls() {
+    let moves: &'static Moves = Box::leak(Box::default());
+    let server = moves_server(moves).await;
+    let ids: Vec<String> = (0..45).map(|n| format!("msg-{n:03}")).collect();
+
+    let results = connector(&server)
+        .move_messages(&to_promotions(&ids))
+        .await
+        .unwrap();
+
+    assert_eq!(results.len(), 45);
+    assert!(
+        results
+            .iter()
+            .all(|result| *result == Ok(MoveOutcome::Moved))
+    );
+    assert_eq!(*moves.sizes.lock().unwrap(), vec![20, 20, 5]);
+}
+
+#[tokio::test]
+async fn a_gone_message_in_the_middle_is_not_found_alone() {
+    let moves: &'static Moves = Box::leak(Box::default());
+    let server = moves_server(moves).await;
+    let ids = ["msg-001", "gone", "msg-003"].map(String::from);
+
+    let results = connector(&server)
+        .move_messages(&to_promotions(&ids))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        results,
+        vec![
+            Ok(MoveOutcome::Moved),
+            Err(ConnectorError::NotFound),
+            Ok(MoveOutcome::Moved),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_throttled_move_waits_and_only_it_goes_again() {
+    let moves: &'static Moves = Box::leak(Box::default());
+    let server = moves_server(moves).await;
+    let ids = ["msg-001", "busy", "msg-003"].map(String::from);
+
+    let results = connector(&server)
+        .move_messages(&to_promotions(&ids))
+        .await
+        .unwrap();
+
+    assert!(
+        results
+            .iter()
+            .all(|result| *result == Ok(MoveOutcome::Moved))
+    );
+    assert_eq!(*moves.sizes.lock().unwrap(), vec![3, 1]);
+}
+
+#[tokio::test]
+async fn no_move_asked_means_no_call() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let results = connector(&server).move_messages(&[]).await.unwrap();
+
+    assert!(results.is_empty());
+}

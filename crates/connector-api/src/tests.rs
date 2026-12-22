@@ -138,6 +138,17 @@ impl MailConnector for InMemoryConnector {
         Ok(MoveOutcome::Moved)
     }
 
+    async fn move_messages(
+        &self,
+        moves: &[(MessageId, FolderId)],
+    ) -> ConnectorResult<Vec<ConnectorResult<MoveOutcome>>> {
+        let mut results = Vec::with_capacity(moves.len());
+        for (message, folder) in moves {
+            results.push(self.move_message(message, folder).await);
+        }
+        Ok(results)
+    }
+
     #[cfg(feature = "permanent-delete")]
     async fn delete_permanently(&self, message: &MessageId) -> ConnectorResult<()> {
         let mut mailbox = self.mailbox.lock().unwrap();
@@ -192,6 +203,28 @@ fn generic_callers_get_send_futures() {
     let outcome = block_on(assert_send(file_into(&connector, &message, "Perigosos")));
 
     assert_eq!(outcome, Ok(MoveOutcome::Moved));
+}
+
+#[test]
+fn moves_come_back_one_result_each_in_order() {
+    let connector = InMemoryConnector::with_message("m1", "inbox");
+    let archive = block_on(connector.ensure_folder("Arquivo")).unwrap();
+
+    let results = block_on(connector.move_messages(&[
+        (MessageId::new("m1"), archive.clone()),
+        (MessageId::new("gone"), archive.clone()),
+        (MessageId::new("m1"), archive),
+    ]))
+    .unwrap();
+
+    assert_eq!(
+        results,
+        vec![
+            Ok(MoveOutcome::Moved),
+            Err(ConnectorError::NotFound),
+            Ok(MoveOutcome::AlreadyThere),
+        ]
+    );
 }
 
 #[test]

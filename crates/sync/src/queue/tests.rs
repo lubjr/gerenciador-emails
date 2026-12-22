@@ -189,7 +189,7 @@ fn closing_after_the_provider_moved_and_before_the_mark_moves_once() {
     let summary = setup.run().unwrap();
 
     assert_eq!(summary.done, 1);
-    assert_eq!(setup.mailbox.calls().move_message, 1);
+    assert_eq!(setup.mailbox.calls().move_messages, 1);
     assert_eq!(
         setup.mailbox.folder_of(&id("m1")),
         Some(setup.folder(FolderRole::Look))
@@ -235,7 +235,7 @@ fn a_move_by_hand_in_outlook_first_wins() {
     let summary = setup.run().unwrap();
 
     assert_eq!(summary.discarded, 1);
-    assert_eq!(setup.mailbox.calls().move_message, 0);
+    assert_eq!(setup.mailbox.calls().move_messages, 0);
     assert_eq!(setup.shown("m1"), Some(FolderRole::Dangerous));
     assert_eq!(
         setup.mailbox.folder_of(&id("m1")),
@@ -258,7 +258,7 @@ fn a_short_wait_asked_by_the_provider_is_waited_and_the_move_goes_on() {
 
     assert_eq!((summary.done, summary.waits), (1, 1));
     assert_eq!(*setup.waits.0.lock().unwrap(), vec![Duration::from_secs(2)]);
-    assert_eq!(setup.mailbox.calls().move_message, 2);
+    assert_eq!(setup.mailbox.calls().move_messages, 2);
     assert_eq!(
         setup.mailbox.folder_of(&id("m1")),
         Some(setup.folder(FolderRole::Look))
@@ -318,7 +318,7 @@ fn moves_of_one_email_run_in_order() {
     let summary = setup.run().unwrap();
 
     assert_eq!(summary.done, 2);
-    assert_eq!(setup.mailbox.calls().move_message, 2);
+    assert_eq!(setup.mailbox.calls().move_messages, 2);
     assert_eq!(
         setup.mailbox.folder_of(&id("m1")),
         Some(setup.folder(FolderRole::Dangerous))
@@ -344,10 +344,9 @@ fn a_move_the_provider_refuses_is_dropped_and_the_queue_goes_on() {
     let mut setup = Setup::new(&["m1", "m2"]);
     setup.enqueue("m1", FolderRole::Look);
     setup.enqueue("m2", FolderRole::Promotions);
-    setup.mailbox.fail_at(
-        setup.next_call(),
-        ConnectorError::Unexpected("status 400".into()),
-    );
+    setup
+        .mailbox
+        .fail_move(&id("m1"), ConnectorError::Unexpected("status 400".into()));
 
     let summary = setup.run().unwrap();
 
@@ -370,7 +369,7 @@ fn a_move_seen_leaving_but_not_yet_arriving_is_asked_about() {
     let summary = setup.run().unwrap();
 
     assert_eq!(summary.done, 1);
-    assert_eq!(setup.mailbox.calls().move_message, 0);
+    assert_eq!(setup.mailbox.calls().move_messages, 0);
     setup.round();
     assert_eq!(setup.shown("m1"), Some(FolderRole::Look));
 }
@@ -386,7 +385,7 @@ fn a_move_by_hand_to_a_folder_the_app_does_not_follow_wins() {
     let summary = setup.run().unwrap();
 
     assert_eq!(summary.discarded, 1);
-    assert_eq!(setup.mailbox.calls().move_message, 0);
+    assert_eq!(setup.mailbox.calls().move_messages, 0);
     assert_eq!(setup.mailbox.folder_of(&id("m1")), Some(archive));
     assert_eq!(setup.shown("m1"), None);
 }
@@ -424,7 +423,7 @@ fn when_a_move_is_dropped_the_next_move_of_the_same_email_is_dropped_too() {
     let summary = setup.run().unwrap();
 
     assert_eq!(summary.discarded, 2);
-    assert_eq!(setup.mailbox.calls().move_message, 0);
+    assert_eq!(setup.mailbox.calls().move_messages, 0);
     assert_eq!(setup.shown("m1"), Some(FolderRole::Dangerous));
     assert_eq!(setup.pending(), 0);
 }
@@ -434,19 +433,100 @@ fn when_a_move_fails_the_next_move_of_the_same_email_is_dropped() {
     let mut setup = Setup::new(&["m1"]);
     setup.enqueue("m1", FolderRole::Promotions);
     setup.enqueue("m1", FolderRole::Look);
-    setup.mailbox.fail_at(
-        setup.next_call(),
-        ConnectorError::Unexpected("status 400".into()),
-    );
+    setup
+        .mailbox
+        .fail_move(&id("m1"), ConnectorError::Unexpected("status 400".into()));
 
     let summary = setup.run().unwrap();
 
     assert_eq!((summary.failed, summary.discarded), (1, 1));
-    assert_eq!(setup.mailbox.calls().move_message, 1);
+    assert_eq!(setup.mailbox.calls().move_messages, 1);
     assert_eq!(
         setup.mailbox.folder_of(&id("m1")),
         Some(setup.mailbox.inbox())
     );
     assert_eq!(setup.shown("m1"), Some(FolderRole::Inbox));
     assert_eq!(setup.pending(), 0);
+}
+
+#[test]
+fn forty_five_moves_go_in_three_calls() {
+    let names: Vec<String> = (0..45).map(|n| format!("m{n:02}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut setup = Setup::new(&refs);
+    for name in &refs {
+        setup.enqueue(name, FolderRole::Promotions);
+    }
+
+    let summary = setup.run().unwrap();
+
+    assert_eq!(summary.done, 45);
+    assert_eq!(setup.mailbox.calls().move_messages, 3);
+    assert_eq!(setup.mailbox.batch_sizes(), vec![20, 20, 5]);
+    assert_eq!(
+        setup
+            .mailbox
+            .emails_in(&setup.folder(FolderRole::Promotions))
+            .len(),
+        45
+    );
+    assert_eq!(setup.pending(), 0);
+}
+
+#[test]
+fn a_gone_email_in_the_middle_of_a_batch_drops_only_its_move() {
+    let mut setup = Setup::new(&["m1", "m2", "m3"]);
+    for name in ["m1", "m2", "m3"] {
+        setup.enqueue(name, FolderRole::Look);
+    }
+    setup.mailbox.fail_move(&id("m2"), ConnectorError::NotFound);
+
+    let summary = setup.run().unwrap();
+
+    assert_eq!((summary.done, summary.discarded), (2, 1));
+    assert_eq!(setup.mailbox.calls().move_messages, 1);
+    assert_eq!(setup.shown("m1"), Some(FolderRole::Look));
+    assert_eq!(setup.shown("m2"), Some(FolderRole::Inbox));
+    assert_eq!(setup.shown("m3"), Some(FolderRole::Look));
+}
+
+#[test]
+fn a_throttled_move_waits_and_only_it_goes_again() {
+    let mut setup = Setup::new(&["m1", "m2", "m3"]);
+    for name in ["m1", "m2", "m3"] {
+        setup.enqueue(name, FolderRole::Promotions);
+    }
+    setup.mailbox.fail_move(
+        &id("m2"),
+        ConnectorError::RateLimited {
+            retry_after: Some(Duration::from_secs(2)),
+        },
+    );
+
+    let summary = setup.run().unwrap();
+
+    assert_eq!((summary.done, summary.waits), (3, 1));
+    assert_eq!(*setup.waits.0.lock().unwrap(), vec![Duration::from_secs(2)]);
+    assert_eq!(setup.mailbox.batch_sizes(), vec![3, 1]);
+    assert_eq!(setup.pending(), 0);
+}
+
+#[test]
+fn a_move_held_for_long_stops_the_queue_with_only_it_pending() {
+    let mut setup = Setup::new(&["m1", "m2", "m3"]);
+    for name in ["m1", "m2", "m3"] {
+        setup.enqueue(name, FolderRole::Promotions);
+    }
+    let wait = Some(Duration::from_secs(300));
+    setup
+        .mailbox
+        .fail_move(&id("m2"), ConnectorError::RateLimited { retry_after: wait });
+
+    let stopped = setup.run();
+
+    assert!(matches!(stopped, Err(SyncError::RateLimited { retry_after }) if retry_after == wait));
+    assert!(setup.waits.0.lock().unwrap().is_empty());
+    assert_eq!(setup.pending(), 1);
+    assert_eq!(setup.shown("m1"), Some(FolderRole::Promotions));
+    assert_eq!(setup.shown("m3"), Some(FolderRole::Promotions));
 }
