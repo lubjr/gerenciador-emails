@@ -42,7 +42,7 @@ O workflow roda sozinho a cada push na `main` que mude `crates/core`, `crates/ai
 2. Escolha a região e confirme.
 3. Os números saem no resumo do job, um relatório por passada:
    - `gemini-3.5-flash-lite`, o padrão do app;
-   - `gemini-2.5-flash-lite`, a outra opção do app;
+   - `gemini-2.5-flash-lite`, a outra opção do app. O projeto de teste não tem esse modelo na `us`, então a passada tenta a `us` e cai para o `global`, o plano B aprovado; o relatório diz a região usada. Se falhar, o passo não reprova o job nem pula os seguintes;
    - `gemini-3.5-flash`, só como referência: não é opção do app (Arq 7.2). Se a região não tiver esse modelo, o passo falha sem reprovar o job;
    - `gemini-3.5-flash-lite` com o filtro de segurança só para risco alto, para comparar os bloqueios.
 
