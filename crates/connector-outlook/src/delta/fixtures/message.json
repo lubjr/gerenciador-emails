@@ -17,6 +17,7 @@
   "internetMessageHeaders": [
     { "name": "Received", "value": "from mail.example.com by mx.example.net" },
     { "name": "list-unsubscribe", "value": "<https://example.com/sair>, <mailto:sair@example.com>" },
+    { "name": "PRECEDENCE", "value": "bulk" },
     { "name": "Authentication-Results", "value": "spf=pass smtp.mailfrom=example.com" },
     { "name": "Authentication-Results", "value": "dkim=pass header.d=example.com" }
   ],

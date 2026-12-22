@@ -207,6 +207,7 @@ async fn next_read_brings_only_what_changed_and_reads_only_the_new_message() {
         details.list_unsubscribe.expose().as_deref(),
         Some("<https://example.com/sair>, <mailto:sair@example.com>")
     );
+    assert_eq!(details.precedence.expose().as_deref(), Some("bulk"));
     assert_eq!(details.authentication_results.expose().len(), 2);
     assert_eq!(
         details.received_at,

@@ -16,13 +16,13 @@ O app guarda o espelho da caixa num arquivo SQLite criptografado com SQLCipher (
 - Tabelas `STRICT`, com chaves estrangeiras ligadas em toda conexão.
 - Nada é apagado do banco no M2. Apagar a cópia local (RF30) é do M5.
 
-## Tabelas (versão 1)
+## Tabelas (versão 3)
 
 | Tabela | O que guarda |
 |---|---|
 | `accounts` | Uma conta conectada: o provedor (`outlook`) e o ID da conta nele. |
 | `folders` | As pastas acompanhadas, pelo papel: `inbox` (Caixa de Entrada), `deleted` (Itens Excluídos), `look` (Vale uma olhada), `promotions` (Promoções e avisos) e `dangerous` (Perigosos), com o ID da pasta no provedor. Um papel por conta. |
-| `emails` | Um e-mail: ID imutável no provedor, conta, pasta que o Outlook informou (`outlook_folder_id`), pasta que o app mostra (`shown_folder_id`), marca de fora das pastas acompanhadas (`outside_tracked`), data de chegada, remetente, assunto, tamanho, se tem anexo, `webLink`, `List-Unsubscribe` e os `Authentication-Results` em lista JSON. |
+| `emails` | Um e-mail: ID imutável no provedor, conta, pasta que o Outlook informou (`outlook_folder_id`), pasta que o app mostra (`shown_folder_id`), marca de fora das pastas acompanhadas (`outside_tracked`), data de chegada, remetente, assunto, tamanho, se tem anexo, `webLink`, `List-Unsubscribe`, `Precedence` (desde a versão 3; vazio nos e-mails gravados antes) e os `Authentication-Results` em lista JSON. |
 | `bodies` | O corpo de cada e-mail, à parte, para a lista não carregar corpos. |
 | `delta_state` | O cursor da leitura incremental de cada pasta. |
 | `operations` | A fila de operações: o e-mail, a pasta de origem e a de destino, e o estado (`pending`, `done` ou `discarded`). Quando uma operação é feita, a pasta do Outlook do e-mail passa a ser a de destino, para a próxima operação do mesmo e-mail sair dali. |

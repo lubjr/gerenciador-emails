@@ -169,6 +169,7 @@ fn invented_details(id: &MessageId, folder: &FolderId) -> MessageDetails {
         web_link: "https://exemplo.invalid/".to_owned().into(),
         size: Some(10),
         list_unsubscribe: None.into(),
+        precedence: None.into(),
         authentication_results: Vec::new().into(),
     }
 }

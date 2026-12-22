@@ -119,6 +119,7 @@ fn details(value: serde_json::Value) -> Result<MessageDetails, GraphError> {
             .collect::<Vec<_>>()
     };
     let list_unsubscribe = headers("List-Unsubscribe").into_iter().next();
+    let precedence = headers("Precedence").into_iter().next();
     let authentication_results = headers("Authentication-Results");
     let size = answer
         .single_value_extended_properties
@@ -143,6 +144,7 @@ fn details(value: serde_json::Value) -> Result<MessageDetails, GraphError> {
         web_link: Sensitive::new(answer.web_link),
         size,
         list_unsubscribe: Sensitive::new(list_unsubscribe),
+        precedence: Sensitive::new(precedence),
         authentication_results: Sensitive::new(authentication_results),
     })
 }

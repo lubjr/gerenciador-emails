@@ -634,6 +634,7 @@ pub(crate) fn invented_email(
         web_link: Sensitive::new("https://exemplo.invalid/".into()),
         size: Some(1200),
         list_unsubscribe: Sensitive::new(None),
+        precedence: Sensitive::new(None),
         authentication_results: Sensitive::new(vec!["spf=pass".into()]),
     }
 }

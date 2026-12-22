@@ -67,6 +67,7 @@ fn email(id: &str, role: FolderRole, minutes: i64) -> MessageDetails {
         web_link: Sensitive::new("https://exemplo.invalid/".into()),
         size: Some(1200),
         list_unsubscribe: Sensitive::new(None),
+        precedence: Sensitive::new(None),
         authentication_results: Sensitive::new(vec!["spf=pass".into()]),
     }
 }
@@ -170,6 +171,48 @@ fn a_page_adds_its_emails_with_their_bodies_and_the_cursor() {
         .unwrap();
     assert_eq!(bodies, 2);
     assert_eq!(count(&mailbox, FolderRole::Inbox), 2);
+}
+
+#[test]
+fn the_bulk_headers_are_kept() {
+    let mut mailbox = mailbox();
+    let mut bulk = email("m1", FolderRole::Inbox, 0);
+    bulk.list_unsubscribe = Sensitive::new(Some("<mailto:sair@exemplo.com.br>".into()));
+    bulk.precedence = Sensitive::new(Some("bulk".into()));
+    let plain = email("m2", FolderRole::Inbox, 1);
+    let first = page(
+        FolderRole::Inbox,
+        vec![bulk, plain],
+        vec![
+            present("m1", FolderRole::Inbox),
+            present("m2", FolderRole::Inbox),
+        ],
+        "cursor-1",
+    );
+
+    apply_page(&mut mailbox.connection, mailbox.account, &first).unwrap();
+
+    let headers: Vec<(String, Option<String>, Option<String>)> = mailbox
+        .connection
+        .prepare(
+            "SELECT provider_id, list_unsubscribe, precedence FROM emails ORDER BY provider_id",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        headers,
+        vec![
+            (
+                "m1".into(),
+                Some("<mailto:sair@exemplo.com.br>".into()),
+                Some("bulk".into())
+            ),
+            ("m2".into(), None, None),
+        ]
+    );
 }
 
 #[test]
