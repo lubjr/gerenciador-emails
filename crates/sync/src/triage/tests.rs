@@ -586,3 +586,24 @@ async fn the_months_spend_survives_a_restart() {
         Some(FolderRole::Look)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn blocked_and_unreadable_answers_are_counted_apart() {
+    let turn = AtomicUsize::new(0);
+    let ai = FakeClassifier::new(move |_| {
+        let why = if turn.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) {
+            Fallback::Blocked
+        } else {
+            Fallback::Unusable
+        };
+        Ok(Classification::look_later(why))
+    });
+    let mut setup = setup(4, with_ai(ai));
+
+    let report = setup.run().await.unwrap();
+
+    assert_eq!(report.triage.by_ai, 4);
+    assert_eq!(report.triage.fallbacks, 4);
+    assert_eq!(report.triage.blocked, 2);
+    assert_eq!(setup.in_folder(FolderRole::Look), 4);
+}

@@ -18,7 +18,11 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::proof::steps::{organize_command, report, sync_command};
+use triador_ai::fake::FakeClassifier;
+use triador_ai::{Category, Classification, EmailKind, TokenUsage};
+use triador_sync::triage::Triage;
+
+use crate::proof::steps::{organize_command, report, sync_command, triage_command};
 
 const TEST_ACCOUNT: &str = "pessoa-de-teste@example.test";
 const OTHER_ACCOUNT: &str = "outra-pessoa@example.test";
@@ -50,15 +54,25 @@ fn command_line_is_read() {
             command: Command::Report,
             account: Some("a@example.test".into()),
             config: Some(PathBuf::from("x.json")),
+            wait: false,
         }
     );
     let from_variable = parse_args(&words("organizar"), Some("b@example.test".into())).unwrap();
     assert_eq!(from_variable.command, Command::Organize);
     assert_eq!(from_variable.account.as_deref(), Some("b@example.test"));
     assert_eq!(from_variable.config, None);
-    for word in ["login", "retomar", "sincronizar", "relatório", "limpar"] {
+    for word in [
+        "login",
+        "retomar",
+        "sincronizar",
+        "triar",
+        "relatório",
+        "limpar",
+    ] {
         assert!(parse_args(&words(word), None).is_ok(), "{word}");
     }
+    assert!(parse_args(&words("triar --esperar"), None).unwrap().wait);
+    assert!(parse_args(&words("relatorio --esperar"), None).is_err());
     assert!(parse_args(&words("apagar-tudo"), None).is_err());
     assert!(parse_args(&words("--conta a@example.test"), None).is_err());
     assert!(parse_args(&words("relatorio --conta"), None).is_err());
@@ -447,7 +461,9 @@ async fn run_report(mailbox: &Mailbox, database: &mut Database) -> String {
         account: database.account,
         names: &names,
     };
-    report(mirror, &mut out).await.unwrap();
+    report(mirror, &TriageSettings::default(), now(), &mut out)
+        .await
+        .unwrap();
     String::from_utf8(out).unwrap()
 }
 
@@ -659,6 +675,7 @@ struct Fake {
     server: MockServer,
     store: Arc<CredentialStore>,
     dir: tempfile::TempDir,
+    token: Option<Sensitive<String>>,
 }
 
 impl Fake {
@@ -667,16 +684,33 @@ impl Fake {
             server: MockServer::start().await,
             store: keyring_core::mock::Store::new().unwrap(),
             dir: tempfile::tempdir().unwrap(),
+            token: None,
         };
+        fake.write_config("");
+        fake
+    }
+
+    /// The configuration file, with `more` after the Outlook part.
+    fn write_config(&self, more: &str) {
         std::fs::write(
-            fake.dir.path().join(CONFIG_FILE),
+            self.dir.path().join(CONFIG_FILE),
             format!(
-                r#"{{ "outlook": {{ "client_id": "test-client", "authority": "{}/consumers/" }} }}"#,
-                fake.server.uri()
+                r#"{{ "outlook": {{ "client_id": "test-client", "authority": "{}/consumers/" }}{more} }}"#,
+                self.server.uri()
             ),
         )
         .unwrap();
-        fake
+    }
+
+    /// The AI's part of the configuration, as the app has it.
+    fn with_ai(self) -> Self {
+        self.write_config(r#", "ai": { "project_id": "projeto-inventado", "region": "us" }"#);
+        self
+    }
+
+    fn with_token(mut self) -> Self {
+        self.token = Some(Sensitive::new("token-inventado".to_owned()));
+        self
     }
 
     /// Saves a refresh token where the vault keeps it, as a past login did.
@@ -722,6 +756,7 @@ impl Fake {
             ),
             pause: Arc::new(AtomicBool::new(false)),
             progress_out: Arc::new(|| Box::new(std::io::sink())),
+            vertex_token: self.token.clone(),
         };
         let mut out = Vec::new();
         let code = run(&args, place, &mut Cursor::new(input.to_owned()), &mut out).await;
@@ -789,4 +824,256 @@ async fn the_test_account_reaches_the_database() {
     assert!(text.contains("é a conta de teste"), "{text}");
     assert!(text.contains("prova-espelho organizar"), "{text}");
     assert!(fake.database().exists());
+}
+
+// --- The triage ---------------------------------------------------------------
+
+/// A reason the fake AI gives: it must never reach the output.
+const AI_REASON: &str = "Motivo secreto da IA";
+
+/// A fake AI that sends every email to Promoções e avisos.
+fn promotions_ai() -> FakeClassifier {
+    FakeClassifier::always(Classification {
+        category: Category::PromocoesEAvisos,
+        confidence: 0.95,
+        reason: AI_REASON.into(),
+        kind: EmailKind::Promocao,
+        fallback: None,
+        usage: TokenUsage {
+            input: 1000,
+            output: 50,
+            thinking: 0,
+        },
+    })
+}
+
+async fn run_triage(
+    mailbox: &Mailbox,
+    database: &mut Database,
+    wait: Option<&mut dyn BufRead>,
+) -> (bool, String) {
+    let names = FolderNames::default();
+    let mut out = Vec::new();
+    let mirror = Mirror {
+        connector: mailbox,
+        connection: &mut database.connection,
+        account: database.account,
+        names: &names,
+    };
+    let triage = Triage::new(promotions_ai(), NoWait, TriageSettings::default());
+    let done = triage_command(mirror, &triage, &NoWait, now(), wait, &mut out)
+        .await
+        .unwrap();
+    (done, String::from_utf8(out).unwrap())
+}
+
+fn in_mailbox_folder(mailbox: &Mailbox, folder: &str) -> usize {
+    let state = mailbox.state.lock().unwrap();
+    state
+        .emails
+        .iter()
+        .filter(|(_, at, _)| at == folder)
+        .count()
+}
+
+#[tokio::test]
+async fn triar_sorts_what_waits_and_moves_it_in_outlook() {
+    let mailbox = Mailbox::new(4);
+    let mut database = Database::new();
+    let pause = Arc::new(AtomicBool::new(false));
+    organize_in(&mailbox, &mut database, false, &pause, &Shared::default()).await;
+    // Arrives after the organization: the read of triar sorts it.
+    mailbox.deliver("novo", "inbox", 0);
+
+    let (done, text) = run_triage(&mailbox, &mut database, None).await;
+
+    assert!(done, "{text}");
+    let promotions = FolderNames::default().promotions;
+    assert_eq!(in_mailbox_folder(&mailbox, &promotions), 5, "{text}");
+    assert_eq!(in_mailbox_folder(&mailbox, "inbox"), 0, "{text}");
+    assert!(text.contains("5 pela IA"), "{text}");
+    assert!(text.contains("5 movimento(s) feito(s)"), "{text}");
+    assert!(text.contains("0 na Caixa de Entrada"), "{text}");
+    assert!(text.contains("teto de US$ 2.0000"), "{text}");
+    assert_no_email_text(&text);
+    assert!(!text.contains(AI_REASON), "{text}");
+}
+
+#[tokio::test]
+async fn the_report_shows_the_triage_and_never_an_email_or_a_reason() {
+    let mailbox = Mailbox::new(3);
+    let mut database = Database::new();
+    let pause = Arc::new(AtomicBool::new(false));
+    organize_in(&mailbox, &mut database, false, &pause, &Shared::default()).await;
+    run_triage(&mailbox, &mut database, None).await;
+
+    let text = run_report(&mailbox, &mut database).await;
+
+    assert!(
+        text.contains("Triagem: 3 e-mail(s) classificado(s)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "- {}: 3 (IA 3)",
+            FolderNames::default().promotions
+        )),
+        "{text}"
+    );
+    assert!(text.contains("- por camada: IA 3"), "{text}");
+    assert!(
+        text.contains("chegaram à IA: 3 (100%), 0 resposta(s) sem uso"),
+        "{text}"
+    );
+    assert!(text.contains("3000 de entrada, 150 de saída"), "{text}");
+    assert!(
+        text.contains("esperando a triagem: 0 na Caixa de Entrada"),
+        "{text}"
+    );
+    assert_no_email_text(&text);
+    assert!(!text.contains(AI_REASON), "{text}");
+}
+
+#[tokio::test]
+async fn triar_waits_for_enter_before_the_moves() {
+    let mailbox = Mailbox::new(2);
+    let mut database = Database::new();
+    let pause = Arc::new(AtomicBool::new(false));
+    organize_in(&mailbox, &mut database, false, &pause, &Shared::default()).await;
+
+    /// Says how many emails had left the inbox when Enter was read.
+    struct Enter<'a> {
+        mailbox: &'a Mailbox,
+        moved_before: Option<usize>,
+    }
+    impl std::io::Read for Enter<'_> {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            unreachable!("read through read_line")
+        }
+    }
+    impl BufRead for Enter<'_> {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            self.moved_before = Some(2 - in_mailbox_folder(self.mailbox, "inbox"));
+            Ok(b"\n")
+        }
+        fn consume(&mut self, _amount: usize) {}
+        fn read_line(&mut self, line: &mut String) -> std::io::Result<usize> {
+            self.fill_buf()?;
+            line.push('\n');
+            Ok(1)
+        }
+    }
+    let mut enter = Enter {
+        mailbox: &mailbox,
+        moved_before: None,
+    };
+
+    let (done, text) = run_triage(&mailbox, &mut database, Some(&mut enter)).await;
+
+    assert!(done, "{text}");
+    assert_eq!(enter.moved_before, Some(0), "nothing moves before Enter");
+    assert_eq!(in_mailbox_folder(&mailbox, "inbox"), 0, "{text}");
+    assert!(
+        text.contains("2 e-mail(s) vão sair da Caixa de Entrada"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("-> {}", FolderNames::default().promotions)),
+        "{text}"
+    );
+    assert!(text.contains("mova à mão um desses e-mails"), "{text}");
+    assert_no_email_text(&text);
+}
+
+#[tokio::test]
+async fn triar_before_the_first_organization_says_what_to_do() {
+    let mailbox = Mailbox::new(2);
+    let mut database = Database::new();
+
+    let (done, text) = run_triage(&mailbox, &mut database, None).await;
+
+    assert!(!done);
+    assert!(text.contains("prova-espelho organizar"), "{text}");
+}
+
+#[tokio::test]
+async fn triar_without_a_token_says_how_to_get_one_and_touches_nothing() {
+    let fake = Fake::start().await.with_ai().signed_in();
+
+    let (code, text) = fake.run(&format!("triar --conta {TEST_ACCOUNT}"), "").await;
+
+    assert_eq!(code, 1);
+    assert!(text.contains("gcloud auth print-access-token"), "{text}");
+    assert!(text.contains("TRIADOR_VERTEX_TOKEN"), "{text}");
+    assert!(fake.server.received_requests().await.unwrap().is_empty());
+    assert!(!fake.database().exists());
+}
+
+#[tokio::test]
+async fn triar_without_the_ai_settings_says_what_to_add() {
+    let fake = Fake::start().await.with_token().signed_in();
+
+    let (code, text) = fake.run(&format!("triar --conta {TEST_ACCOUNT}"), "").await;
+
+    assert_eq!(code, 1);
+    assert!(text.contains(r#""project_id""#), "{text}");
+    assert!(fake.server.received_requests().await.unwrap().is_empty());
+    assert!(!fake.database().exists());
+}
+
+#[tokio::test]
+async fn triar_refuses_another_account() {
+    let fake = Fake::start().await.with_ai().with_token().signed_in();
+    fake.account(OTHER_ACCOUNT).await;
+
+    let (code, text) = fake.run(&format!("triar --conta {TEST_ACCOUNT}"), "").await;
+
+    assert_eq!(code, 1);
+    assert!(text.contains("não é a conta de teste"), "{text}");
+    assert!(!fake.database().exists());
+}
+
+#[test]
+fn the_token_comes_trimmed_and_an_empty_one_is_none() {
+    assert_eq!(
+        vertex_token(Some("  abc \n".into())).map(|token| token.expose().clone()),
+        Some("abc".to_owned())
+    );
+    assert!(vertex_token(Some("   ".into())).is_none());
+    assert!(vertex_token(None).is_none());
+}
+
+#[test]
+fn the_triage_settings_are_read_as_the_app_reads_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(CONFIG_FILE);
+    std::fs::write(
+        &file,
+        r#"{ "outlook": { "client_id": "abc" },
+             "ai": { "project_id": "projeto-inventado", "region": "us", "model": "gemini-2.5-flash-lite" },
+             "triage": { "ai_calls_at_once": 2, "monthly_cap_usd": 1.5, "code_hours": 8 } }"#,
+    )
+    .unwrap();
+    let settings = read_config(&file).unwrap().triage_settings();
+    assert_eq!(settings.concurrency, 2);
+    assert_eq!(settings.monthly_cap_usd, 1.5);
+    assert_eq!(settings.code_life, Duration::from_secs(8 * 3600));
+    assert_eq!(
+        settings.price,
+        triador_ai::price::Price::of(triador_ai::config::Model::Flash25Lite)
+    );
+
+    for bad in [
+        r#""triage": { "monthly_cap_usd": -1 }"#,
+        r#""triage": { "ai_calls_at_once": 0 }"#,
+        r#""triage": { "price": { "input": -0.1, "output": 1 } }"#,
+        r#""ai": { "project_id": "Projeto Inventado" }"#,
+    ] {
+        std::fs::write(
+            &file,
+            format!(r#"{{ "outlook": {{ "client_id": "abc" }}, {bad} }}"#),
+        )
+        .unwrap();
+        assert!(read_config(&file).is_err(), "{bad}");
+    }
 }

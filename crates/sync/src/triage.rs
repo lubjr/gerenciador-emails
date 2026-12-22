@@ -25,7 +25,9 @@ use futures_util::stream::FuturesUnordered;
 use time::{Date, Month, Time, UtcOffset};
 use triador_ai::config::Model;
 use triador_ai::price::Price;
-use triador_ai::{Classification, Classifier, ClassifyError, EmailKind, Input, TokenUsage};
+use triador_ai::{
+    Classification, Classifier, ClassifyError, EmailKind, Fallback, Input, TokenUsage,
+};
 use triador_connector_api::{MessageDetails, MessageId, OffsetDateTime};
 use triador_core::category::Category;
 use triador_core::facts::{Authentication, EmailFacts, MailParts, Status};
@@ -174,6 +176,8 @@ pub struct TriageSummary {
     /// Answers the provider's filters blocked or that could not be used,
     /// sent to Vale uma olhada.
     pub fallbacks: u32,
+    /// Of the fallbacks, the answers the provider's safety filters blocked.
+    pub blocked: u32,
     /// Emails left pending.
     pub left_pending: u32,
     /// Tokens sent, in answers and spent thinking.
@@ -188,6 +192,7 @@ impl TriageSummary {
         self.by_layers += other.by_layers;
         self.by_ai += other.by_ai;
         self.fallbacks += other.fallbacks;
+        self.blocked += other.blocked;
         self.left_pending += other.left_pending;
         self.tokens += other.tokens;
         self.capped += other.capped;
@@ -321,6 +326,11 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
         }
     }
 
+    /// The settings the triage runs with.
+    pub fn settings(&self) -> &TriageSettings {
+        &self.settings
+    }
+
     /// Why the AI is not being called, if it is not.
     pub fn stopped(&self) -> Option<AiStop> {
         *self
@@ -341,8 +351,10 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
     }
 
     /// Starts a round: the AI is called again, unless there is none or a
-    /// configuration error still stops the triage of `account`.
-    pub(crate) fn start_round(
+    /// configuration error still stops the triage of `account`, and the
+    /// month's spend is read from the database. Call it before any sorting,
+    /// as the app's round does; the proof tool calls it too.
+    pub fn start_round(
         &self,
         connection: &Connection,
         account: AccountId,
@@ -402,7 +414,7 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
 
     /// Ends a round: after a configuration error, every pending email of
     /// `account` stops until the configuration changes.
-    pub(crate) fn finish_round(
+    pub fn finish_round(
         &self,
         connection: &Connection,
         account: AccountId,
@@ -496,6 +508,9 @@ impl<A: Classifier + Sync, S: Sleep + Sync> Triage<A, S> {
             if answer.fallback.is_some() {
                 sorted.summary.fallbacks += 1;
             }
+            if answer.fallback == Some(Fallback::Blocked) {
+                sorted.summary.blocked += 1;
+            }
             sorted.summary.by_ai += 1;
             sorted.summary.tokens += usage.input + usage.output + usage.thinking;
             let decision = decide_with_ai(answer.answer(), signals, self.settings.cutoffs);
@@ -583,8 +598,9 @@ fn month_of(now: OffsetDateTime) -> (OffsetDateTime, Date) {
 
 /// Tries again every pending email of `account`, oldest first, once each:
 /// what the triage decides goes in with its move, and the rest stays
-/// pending for the next round.
-pub(crate) async fn retry_pending<A, S>(
+/// pending for the next round. Call it between
+/// [`Triage::start_round`] and [`Triage::finish_round`].
+pub async fn retry_pending<A, S>(
     triage: &Triage<A, S>,
     connection: &mut Connection,
     account: AccountId,

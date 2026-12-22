@@ -778,3 +778,64 @@ fn the_tokens_of_the_month_come_from_the_ais_classifications() {
     let none = tokens_since(&mailbox.connection, account, at(21)).unwrap();
     assert_eq!(none, TokensUsed::default());
 }
+
+#[test]
+fn the_tally_counts_by_category_and_layer_without_any_text() {
+    let mut mailbox = mailbox();
+    let account = mailbox.account;
+    let page = inbox_page(&[("a", 10), ("b", 10), ("c", 10), ("d", 10)]);
+    let mut unusable = by_ai("d", Category::ValeUmaOlhada);
+    unusable.decision.confidence = None;
+    unusable.decision.layer = Layer::Ai;
+    save_page(
+        &mut mailbox.connection,
+        account,
+        &page,
+        &[
+            by_ai("a", Category::PromocoesEAvisos),
+            by_ai("b", Category::PromocoesEAvisos),
+            by_layer("c", Category::Importante),
+            unusable,
+        ],
+        at(13),
+    )
+    .unwrap();
+
+    let tally = tally(&mailbox.connection, account).unwrap();
+
+    assert_eq!(
+        tally,
+        vec![
+            Tally {
+                category: Category::Importante,
+                layer: Layer::Protected,
+                emails: 1,
+                unusable: 0,
+                tokens: TokensUsed::default(),
+            },
+            Tally {
+                category: Category::PromocoesEAvisos,
+                layer: Layer::Ai,
+                emails: 2,
+                unusable: 0,
+                tokens: TokensUsed {
+                    input: 1800,
+                    output: 80,
+                    thinking: 0
+                },
+            },
+            Tally {
+                category: Category::ValeUmaOlhada,
+                layer: Layer::Ai,
+                emails: 1,
+                unusable: 1,
+                tokens: TokensUsed {
+                    input: 900,
+                    output: 40,
+                    thinking: 0
+                },
+            },
+        ]
+    );
+    assert!(!format!("{tally:?}").contains(REASON));
+}
