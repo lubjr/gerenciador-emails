@@ -10,11 +10,6 @@ all-features = true
 unmaintained = "all"
 yanked = "deny"
 ignore = [
-    # O chrono foi marcado como sem manutenção: é aviso de abandono, não de
-    # vulnerabilidade, e não há versão corrigida. Ele vem pela oauth2, usada
-    # no login (M1-02). Revisar no início do M2: PKCE próprio ou uma oauth2
-    # sem chrono. Nosso código não usa chrono direto; para datas, time ou jiff.
-    { id = "RUSTSEC-2026-0543", reason = "chrono sem manutenção, vem pela oauth2; revisar no M2" },
     # zvariant, zbus_names e zvariant_derive estão sem manutenção (aviso de
     # abandono, não de vulnerabilidade). Vêm do zbus, que o
     # tauri-plugin-single-instance usa só no Linux. O plugin entra só no

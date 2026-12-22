@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use oauth2::AccessToken;
+use crate::auth::AccessToken;
 use serde::Deserialize;
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};

@@ -11,7 +11,6 @@ use std::future::Future;
 #[cfg(feature = "permanent-delete")]
 use std::time::Duration;
 
-use oauth2::AccessToken;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
@@ -23,7 +22,7 @@ use triador_connector_api::{
     MessageDetails, MessageId, MoveOutcome, OffsetDateTime, SystemFolder,
 };
 
-use crate::auth::{AuthError, SavedSession, Session};
+use crate::auth::{AccessToken, AuthError, SavedSession, Session};
 use crate::delta;
 use crate::graph::{GraphClient, GraphError, GraphRequest, segment};
 use crate::message::read_messages;

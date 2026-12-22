@@ -1,12 +1,12 @@
 //! Receives the answer of the Microsoft sign-in page on a local address,
 //! `127.0.0.1` on a free port, so the app never sees the password (RF01).
 
-use oauth2::{AuthorizationCode, CsrfToken};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use url::Url;
 
 use super::AuthError;
+use super::tokens::Secret;
 
 const PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><title>Triador</title>\
 <p>Pode fechar esta aba e voltar ao Triador.</p>";
@@ -30,10 +30,7 @@ impl Loopback {
 
     /// Waits for the browser to come back and returns the code, after
     /// checking that the state is the one this sign-in sent.
-    pub(super) async fn wait_for_code(
-        self,
-        state: &CsrfToken,
-    ) -> Result<AuthorizationCode, AuthError> {
+    pub(super) async fn wait_for_code(self, state: &Secret) -> Result<Secret, AuthError> {
         loop {
             let (mut stream, _) = self.listener.accept().await.map_err(AuthError::Io)?;
             let Some(query) = read_query(&mut stream).await? else {
@@ -70,7 +67,7 @@ async fn read_query(stream: &mut TcpStream) -> Result<Option<String>, AuthError>
     Ok(target.strip_prefix("/?").map(str::to_owned))
 }
 
-fn code_from(query: &str, state: &CsrfToken) -> Result<AuthorizationCode, AuthError> {
+fn code_from(query: &str, state: &Secret) -> Result<Secret, AuthError> {
     let Ok(url) = Url::parse(&format!("http://127.0.0.1/?{query}")) else {
         return Err(AuthError::BadRedirect);
     };
@@ -79,15 +76,13 @@ fn code_from(query: &str, state: &CsrfToken) -> Result<AuthorizationCode, AuthEr
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.into_owned())
     };
-    if value("state").as_deref() != Some(state.secret().as_str()) {
+    if value("state").as_deref() != Some(state.secret()) {
         return Err(AuthError::StateMismatch);
     }
     if let Some(error) = value("error") {
         return Err(AuthError::Denied(error));
     }
-    value("code")
-        .map(AuthorizationCode::new)
-        .ok_or(AuthError::BadRedirect)
+    value("code").map(Secret::new).ok_or(AuthError::BadRedirect)
 }
 
 async fn respond(stream: &mut TcpStream, status: &str, body: &str) {
